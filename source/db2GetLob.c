@@ -64,7 +64,8 @@ void db2GetLob (DB2Session* session, DB2ResultColumn* column, char** value, long
       db2Debug2("value_len: %ld", *value_len);
       db2Debug2("extend   : %d", extend);
       if (*value_len == 0) {
-        if (extend > 0) {
+        if (extend > 0 || ind == 0) {
+          /* ind == 0: empty, but not NULL LOB -> an empty value, not a NULL pointer */
           *value = db2alloc (*value_len + extend + 1,"*value");
         } else {
           *value = NULL;
