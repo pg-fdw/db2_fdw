@@ -82,13 +82,14 @@ REGRESS_OPTS = --inputdir=test
 # to your extention.
 #
 #MODULES         = $(patsubst %.c,%,$(wildcard src/*.c))
-PG_CPPFLAGS     = -fPIC -I$(DB2_HOME)/include -I./include
+PG_CPPFLAGS     = -fPIC -isystem $(DB2_HOME)/include -I./include
 SHLIB_LINK      = -fPIC -L$(DB2_HOME)/lib64 -L$(DB2_HOME)/bin  -ldb2
 PG_CONFIG      ?= pg_config
 PGXS           := $(shell $(PG_CONFIG) --pgxs)
 include $(PGXS)
 PG_MAJOR       := $(firstword $(subst ., ,$(VERSION)))
 GPG_PASSPHRASE := $(shell cat ~/.gnupg/rpm-passphrase)
+DIST           := $(patsubst .%,%,$(shell rpm --eval '%{?dist}'))
 
 #checkin: clean
 #	git remote set-url origin git@github.com:Living-Mainframe/db2_fdw.git
@@ -105,8 +106,21 @@ archive:
 
 rpms:
 #	mkdir -p ~/rpms
-	sed -e "s/GPG_PASSPHRASE/$(GPG_PASSPHRASE)/" -e "s/PG_MAJOR/$(PG_MAJOR)/" -e "s/FDW_RELEASE/$(RELEASE)/" ./config/makemacros >~/.rpmmacros
-	rpmbuild -ba --sign ./$(EXTENSION).spec
-	nexusupld.sh -s ~/rpmbuild/RPMS/x86_64/postgresql$(PG_MAJOR)-db2_fdw-$(RELEASE)-1.el8.x86_64.rpm -p /db2_fdw/el8/x86_64/Package
+	@sed -e "s/GPG_PASSPHRASE/$(GPG_PASSPHRASE)/" -e "s/PG_MAJOR/$(PG_MAJOR)/" -e "s/FDW_RELEASE/$(RELEASE)/" ./config/makemacros >~/.rpmmacros
+	rpmbuild -ba ./$(EXTENSION).spec
+	rpmsign --addsign ~/rpmbuild/RPMS/*/postgresql$(PG_MAJOR)-db2_fdw-$(RELEASE)-*.rpm ~/rpmbuild/SRPMS/postgresql$(PG_MAJOR)-db2_fdw-$(RELEASE)-*.src.rpm
+	nexusupld.sh -s ~/rpmbuild/RPMS/x86_64/postgresql$(PG_MAJOR)-db2_fdw-$(RELEASE)-1.$(DIST).x86_64.rpm -p /db2_fdw/$(DIST)/x86_64/Package
 	rm -rf ~/rpmbuild
 	rm -rf ~/.rpmmacros
+
+.PHONY: test
+# psql and port follow PG_CONFIG: PG <major> listens on port 5420 + <major> (14 -> 5434 ... 19 -> 5439).
+# The matching instance must already be running.
+# Override on the command line if needed, e.g. "make test PGPORT=5432".
+PSQL           ?= $(shell $(PG_CONFIG) --bindir)/psql
+PGHOST         ?= 127.0.0.1
+PGPORT         ?= $(shell expr 5420 + $(PG_MAJOR))
+PGUSER         ?= postgres
+
+test:
+	LC_ALL=C PGOPTIONS='-c lc_messages=C' $(PSQL) -U $(PGUSER) -h $(PGHOST) -p $(PGPORT) -f ./test/sql/base.sql > ./test/expected/base.out 2>&1

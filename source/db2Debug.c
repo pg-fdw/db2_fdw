@@ -73,7 +73,12 @@ void db2Error (db2error sqlstate, const char *message) {
 }
 
 int isLogLevel(int level) {
+#if PG_VERSION_NUM >= 190000
+  /* log_min_messages became a per-backend-type array in PostgreSQL 19 */
+  return (level >= log_min_messages[MyBackendType]);
+#else
   return (level >= log_min_messages);
+#endif
 }
 
 void db2EntryExit(int level, int entry, const char* message, ...) {

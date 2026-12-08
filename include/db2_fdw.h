@@ -15,6 +15,7 @@
 #include <foreign/foreign.h>
 #include <foreign/fdwapi.h>
 #include <nodes/pathnodes.h>
+#include <catalog/pg_type.h>
 
 #define PG_SUPPORTED_MIN_VERSION 140000
 
@@ -45,7 +46,7 @@
 
 
 /* db2_fdw version */
-#define DB2_FDW_VERSION             "18.3.0"
+#define DB2_FDW_VERSION             "19.0.0"
 /* number of bytes to read per LOB chunk */
 #define LOB_CHUNK_SIZE              8192
 #define ERRBUFSIZE                  2000
