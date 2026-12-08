@@ -1,5 +1,6 @@
 #include <postgres.h>
 #include <catalog/pg_type.h>
+#include <executor/instrument.h>
 #include <utils/syscache.h>
 #include "db2_fdw.h"
 #include "DB2FdwDirectModifyState.h"
@@ -43,7 +44,11 @@ TupleTableSlot* db2IterateDirectModify(ForeignScanState *node) {
 
   slot = ExecClearTuple (slot);
   if (dmstate->num_tuples) {
+#if PG_VERSION_NUM >= 190000
+    NodeInstrumentation*  instr = node->ss.ps.instrument;
+#else
     Instrumentation*  instr = node->ss.ps.instrument;
+#endif
 
     /* Increment the command es_processed count if necessary. */
     if (dmstate->set_processed)

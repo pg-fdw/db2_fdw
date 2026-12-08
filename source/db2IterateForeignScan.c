@@ -5,6 +5,7 @@
 #include <optimizer/optimizer.h>
 #include <access/heapam.h>
 #include <access/xact.h>
+#include <utils/timestamp.h>
 #include "db2_fdw.h"
 #include "DB2FdwState.h"
 

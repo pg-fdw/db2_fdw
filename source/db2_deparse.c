@@ -47,6 +47,18 @@
 #include "db2_fdw.h"
 #include "DB2FdwState.h"
 
+/* pg_fallthrough was introduced in PostgreSQL 19 */
+#ifndef pg_fallthrough
+#if defined(__has_attribute)
+#if __has_attribute(fallthrough)
+#define pg_fallthrough __attribute__((fallthrough))
+#endif
+#endif
+#ifndef pg_fallthrough
+#define pg_fallthrough
+#endif
+#endif
+
 /** This macro is used by deparseExpr to identify PostgreSQL
  * types that can be translated to DB2 SQL.
  */
@@ -1062,7 +1074,7 @@ bool is_foreign_pathkey(PlannerInfo* root, RelOptInfo* baserel, PathKey* pathkey
  * We assume here that built-in types are all in pg_catalog and need not be qualified; otherwise, qualify.
  */
 static char* deparse_type_name(Oid type_oid, int32 typemod) {
-  bits16  flags   = FORMAT_TYPE_TYPEMOD_GIVEN;
+  uint16  flags   = FORMAT_TYPE_TYPEMOD_GIVEN;
   char*   result  = NULL;
 
   db2Entry1();
@@ -2676,7 +2688,7 @@ static void deparseScalarArrayOpExpr (ScalarArrayOpExpr* expr, deparse_expr_cxt*
                 break;
               }
             }
-            /* fall through ! */
+            pg_fallthrough;
             case T_ArrayExpr: {
               /* the second (=last) argument is an ArrayExpr */
               StringInfoData buf;

@@ -15,6 +15,7 @@
 #include <foreign/foreign.h>
 #include <foreign/fdwapi.h>
 #include <nodes/pathnodes.h>
+#include <catalog/pg_type.h>
 
 #define PG_SUPPORTED_MIN_VERSION 140000
 

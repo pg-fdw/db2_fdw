@@ -36,6 +36,10 @@ void db2Die (SIGNAL_ARGS) {
    * To have the backend report the correct FATAL error instead, we have to call CHECK_FOR_INTERRUPTS() before we report that error;
    * this is done in db2Error_d.
    */
+#if PG_VERSION_NUM >= 190000
+  die (postgres_signal_arg, pg_siginfo);
+#else
   die (postgres_signal_arg);
+#endif
   db2Exit1();
 }
