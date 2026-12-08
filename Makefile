@@ -89,6 +89,7 @@ PGXS           := $(shell $(PG_CONFIG) --pgxs)
 include $(PGXS)
 PG_MAJOR       := $(firstword $(subst ., ,$(VERSION)))
 GPG_PASSPHRASE := $(shell cat ~/.gnupg/rpm-passphrase)
+DIST           := $(patsubst .%,%,$(shell rpm --eval '%{?dist}'))
 
 #checkin: clean
 #	git remote set-url origin git@github.com:Living-Mainframe/db2_fdw.git
@@ -105,8 +106,9 @@ archive:
 
 rpms:
 #	mkdir -p ~/rpms
-	sed -e "s/GPG_PASSPHRASE/$(GPG_PASSPHRASE)/" -e "s/PG_MAJOR/$(PG_MAJOR)/" -e "s/FDW_RELEASE/$(RELEASE)/" ./config/makemacros >~/.rpmmacros
-	rpmbuild -ba --sign ./$(EXTENSION).spec
-	nexusupld.sh -s ~/rpmbuild/RPMS/x86_64/postgresql$(PG_MAJOR)-db2_fdw-$(RELEASE)-1.el8.x86_64.rpm -p /db2_fdw/el8/x86_64/Package
+	@sed -e "s/GPG_PASSPHRASE/$(GPG_PASSPHRASE)/" -e "s/PG_MAJOR/$(PG_MAJOR)/" -e "s/FDW_RELEASE/$(RELEASE)/" ./config/makemacros >~/.rpmmacros
+	rpmbuild -ba ./$(EXTENSION).spec
+	rpmsign --addsign ~/rpmbuild/RPMS/*/postgresql$(PG_MAJOR)-db2_fdw-$(RELEASE)-*.rpm ~/rpmbuild/SRPMS/postgresql$(PG_MAJOR)-db2_fdw-$(RELEASE)-*.src.rpm
+	nexusupld.sh -s ~/rpmbuild/RPMS/x86_64/postgresql$(PG_MAJOR)-db2_fdw-$(RELEASE)-1.$(DIST).x86_64.rpm -p /db2_fdw/$(DIST)/x86_64/Package
 	rm -rf ~/rpmbuild
 	rm -rf ~/.rpmmacros
