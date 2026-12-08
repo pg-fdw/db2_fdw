@@ -213,6 +213,18 @@ void convertTuple (DB2Session* session, DB2ResultColumn* reslist, DB2TupleIndexM
           db2Debug5("DB2_BLOB or DB2CLOB");
           /* for LOBs, get the actual LOB contents (allocated), truncated if desired */
           db2GetLob (session, res, &value, &value_len);
+          /*
+           * The bound indicator already marked this column NOT NULL, so a
+           * missing buffer means db2GetLob() and the indicator disagree.
+           * Handing NULL to the type input function would terminate the
+           * backend; raise a normal SQL error instead.
+           */
+          if (value == NULL) {
+            ereport(ERROR,
+                    (errcode(ERRCODE_FDW_ERROR),
+                     errmsg("db2_fdw received a non-NULL LOB result without a value buffer"),
+                     errdetail("Column \"%s\" (result column %d).", res->colName, res->resnum)));
+          }
         }
         break;
         case DB2_FLOAT:
