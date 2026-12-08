@@ -112,3 +112,15 @@ rpms:
 	nexusupld.sh -s ~/rpmbuild/RPMS/x86_64/postgresql$(PG_MAJOR)-db2_fdw-$(RELEASE)-1.$(DIST).x86_64.rpm -p /db2_fdw/$(DIST)/x86_64/Package
 	rm -rf ~/rpmbuild
 	rm -rf ~/.rpmmacros
+
+.PHONY: test
+# psql and port follow PG_CONFIG: PG <major> listens on port 5420 + <major> (14 -> 5434 ... 19 -> 5439).
+# The matching instance must already be running.
+# Override on the command line if needed, e.g. "make test PGPORT=5432".
+PSQL           ?= $(shell $(PG_CONFIG) --bindir)/psql
+PGHOST         ?= 127.0.0.1
+PGPORT         ?= $(shell expr 5420 + $(PG_MAJOR))
+PGUSER         ?= postgres
+
+test:
+	LC_ALL=C PGOPTIONS='-c lc_messages=C' $(PSQL) -U $(PGUSER) -h $(PGHOST) -p $(PGPORT) -f ./test/sql/base.sql > ./test/expected/base.out 2>&1
