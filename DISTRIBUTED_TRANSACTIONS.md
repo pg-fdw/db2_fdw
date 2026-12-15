@@ -220,6 +220,21 @@ What stays separate despite the shared repo:
   target may also build the subdirectory.
 - **Packaging:** a separate `db2_fdw_xa` RPM, built from the same repo, so
   operators install it only when they want cross-connection atomicity.
+- **PGXN metadata: one root `META.json`, no file in `db2_fdw_xa/`.**
+  `META.json` describes the whole release package, and PGXN reads only the
+  copy at the archive root, so a `db2_fdw_xa/META.json` would be ignored.
+  `db2_fdw_xa` is not listed there yet, and should not be while it is
+  unreleased. `release_status` covers the whole package, so `db2_fdw_xa`
+  cannot be marked unstable separately, and a PGXN install runs only the
+  top-level `make`, which skips `db2_fdw_xa/`. Once `db2_fdw_xa` actually
+  coordinates commits (after Phase 2 at the earliest, more likely Phase 3),
+  release it in one step:
+  - add a second entry to the root `META.json` `provides`:
+    `"db2_fdw_xa": { "abstract": …, "file": "db2_fdw_xa/sql/db2_fdw_xa--<version>.sql", "version": "<version>" }`;
+  - add its own RPM: `db2_fdw.spec` today builds and installs only the
+    top-level extension;
+  - decide how PGXN installs build it, e.g. the opt-in top-level target
+    mentioned above.
 - **Versioning:** each extension has its own `default_version`.
   Compatibility between them is governed by the ABI magic/major/size checks,
   not by the repository layout.
