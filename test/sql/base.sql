@@ -84,6 +84,8 @@ set log_min_messages=debug5;
 \i ./test/sql/tc039.sql
 -- running tc040.sql
 \i ./test/sql/tc040.sql
+-- running tc041.sql
+\i ./test/sql/tc041.sql
 -- testcases ended
 -- starting cleanup
 \i ./test/sql/tcend.sql
