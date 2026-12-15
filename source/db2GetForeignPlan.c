@@ -574,7 +574,8 @@ static void getUsedColumns (Expr* expr, RelOptInfo* foreignrel, DB2ResultColumn*
           col->used           = 1;
           col->pkey           = 0;
           col->val_size       = 24;
-          col->noencerr       = fpinfo->db2Table->cols[0]->noencerr; // use same noencerr as first column 
+          /* use same noencerr as first column; a join whose output needs no column (COUNT(*) over a join) has none */
+          col->noencerr       = (fpinfo->db2Table->ncols > 0) ? fpinfo->db2Table->cols[0]->noencerr : NO_ENC_ERR_NULL;
           copyCol2Result(resCol,col);
         } else {
           db2Debug4("count aggref->args: %d",list_length(aggref->args));
