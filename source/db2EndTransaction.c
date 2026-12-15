@@ -10,6 +10,17 @@ extern void      db2FreeStmtHdl       (HdlEntry* handlep, DB2ConnEntry* connp);
 
 /** local prototypes */
 void             db2EndTransaction    (void* arg, int is_commit, int noerror);
+int              db2HasOpenTransaction(void* arg);
+
+/* db2HasOpenTransaction
+ * Returns nonzero if the connection (a DB2ConnEntry) has an open remote
+ * transaction, i.e. db2EndTransaction would actually commit or roll back.
+ * Lets PostgreSQL-side code, which cannot see DB2ConnEntry, skip work for
+ * cached connections the current transaction never used.
+ */
+int db2HasOpenTransaction (void* arg) {
+  return arg != NULL && ((DB2ConnEntry*) arg)->xact_level > 0;
+}
 
 /* db2EndTransaction
  * Commit or rollback the transaction.
