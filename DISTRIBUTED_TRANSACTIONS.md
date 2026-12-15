@@ -5,6 +5,12 @@ db2_fdw to keep multiple DB2 connections consistent when one PostgreSQL
 transaction spans several `db2_fdw` foreign servers (or several user mappings
 against the same server).
 
+Verified against: **PostgreSQL 19.0** (`/usr/pgsql-19`, the default dev
+environment) and **IBM DB2 client v12.1.3.0** (Fix Pack 0, level
+`SQL12013`, installed at `/opt/ibm/db2/V12.1`). Every "verified" /
+"confirmed" claim below refers to this stack; earlier drafts were checked
+against PG18 and the DB2 11.5 client.
+
 The XA/2PC machinery described here is designed to ship as a **separate,
 optional companion extension** (`db2_fdw_xa`), not as code baked into
 db2_fdw itself — see "Packaging: optional companion extension" below for why
@@ -46,8 +52,9 @@ protocol, which DB2 exposes via an XA switch struct (`xa_switch_t`) — the
 same interface CICS/Tuxedo/WebSphere JTA use to enlist DB2 in distributed
 transactions.
 
-Verified against the DB2 11.5 client actually installed in this environment
-(`$DB2_HOME` → `/opt/ibm/db2/V11.5`): there is **no separate XA-only shared
+Verified against the DB2 12.1.3 client actually installed in this environment
+(`$DB2_HOME` = `~/sqllib`, whose `lib64`/`include` link to
+`/opt/ibm/db2/V12.1`): there is **no separate XA-only shared
 library** (no `libdb2xa64.so` or similar — the only "xa"-named file under
 `lib64` is an unrelated Xalan XML library). The switch structures
 (`db2xa_switch`, `db2xa_switch_std`, `db2xa_switch_static`,
@@ -63,9 +70,26 @@ code inside `libdb2.so.1` itself (backed by the library's own internal
 `sqlxaGetIndoubtList` implementations) — not stubs, not NULL, not forwarded
 elsewhere. `db2xa_switch`/`db2xa_switch_std` report `flags=0x3` (dynamic
 registration capable); `db2xa_switch_static`/`db2xa_switch_static_std` report
-`flags=0x2` and leave `xa_complete_entry` NULL. The non-static, `_std`-suffixed
-switch (`db2xa_switch_std`) is the right one for a single-threaded caller like
-a PostgreSQL backend.
+`flags=0x2`.
+
+The two families **differ in layout**, which matters for how the wrapper
+declares them (symbol sizes from `nm -S`, confirmed by dumping raw slots):
+
+- The `_std` switches (`db2xa_switch_std`, `db2xa_switch_static_std`, 128
+  bytes) have the standard X/Open `xa_switch_t` layout: `char name[32]`
+  (`"DB2 for LINUX"`), `long flags`, `long version` (= 0), then all ten entry
+  points, every one of them non-NULL, `xa_complete_entry` included.
+- The non-`_std` switches (`db2xa_switch`, `db2xa_switch_static`, 120 bytes)
+  have **no `version` field**: the ten entry points follow `flags` directly.
+  A standard `xa_switch_t` declaration therefore reads them shifted by one
+  slot. It sees a code pointer as `version`, every entry point one position
+  off, and `xa_complete_entry` as NULL. The DB2 11.5 notes in earlier drafts
+  that said "the static switches leave `xa_complete_entry` NULL" were most
+  likely caused by this misreading.
+
+The non-static `_std` switch (`db2xa_switch_std`) is therefore the right one
+for a single-threaded caller like a PostgreSQL backend. It is also the only
+one that can safely be declared with the standard struct.
 
 PostgreSQL core has no generic "foreign transaction manager" to lean on here:
 a "global/foreign transaction manager for FDWs" patch set has circulated on
@@ -111,7 +135,7 @@ as part of db2_fdw's own shared library. db2_fdw gains exactly one new,
 always-present piece: at `XACT_EVENT_PRE_COMMIT`, its existing
 `transactionCallback` (`source/db2Callbacks.c`) calls
 `find_rendezvous_variable("db2_fdw_xa_coordinator")` — a standard core
-PostgreSQL API (`fmgr.h`, confirmed present in this environment's PG18
+PostgreSQL API (`fmgr.h`, confirmed present in this environment's PG19
 headers) that lets one independently-loaded shared library publish a pointer
 for another independently-loaded library to find by name, with no link-time
 or load-order dependency between them.
@@ -244,7 +268,7 @@ only change is the one `find_rendezvous_variable` lookup described under
    `xa_prepare` round trip per branch.
 
    Note DB2 CLI's own `SQL_ATTR_SYNC_POINT`/`SQL_ATTR_CONNECTTYPE` attributes
-   (`sqlcli1.h:787-897`, documented in `sqlenv.h:1970` ff.) are not a
+   (`sqlcli1.h:788-898` in the 12.1.3 client, documented in `sqlenv.h:1971` ff.) are not a
    shortcut around this: `SQL_SYNC_TWOPHASE` is explicitly documented as
    "requires a Transaction Manager (TM) to coordinate two-phase commits,"
    and the CLI default, `SQL_SYNC_ONEPHASE`, explicitly does *not* give real
@@ -259,8 +283,13 @@ only change is the one `find_rendezvous_variable` lookup described under
    variant of the `xa_switch_t` struct, see above) lives directly in
    `libdb2.so`, which db2_fdw already links via `-ldb2`. Declare it
    `extern struct xa_switch_t db2xa_switch_std;` against a local `xa_switch_t`
-   definition (or the real `xa.h` under `$DB2_HOME/include` if it ships one)
-   and call its entry points directly: `xa_open_entry`, `xa_start_entry`
+   definition and call its entry points directly. The DB2 12.1.3 client ships
+   no X/Open `xa.h` under `$DB2_HOME/include`. Its `sqlxa.h` is not a
+   substitute: it defines DB2's own indoubt-administration API
+   (`SQLXA_XID`, `db2XaListIndTrans`, `db2XaRecoverStruct`, …), not
+   `xa_switch_t`. So the wrapper carries its own spec-conformant
+   `xa_switch_t`/`XID` definitions, and it must bind to the `_std` switch
+   only (see the layout note above). The entry points used are `xa_open_entry`, `xa_start_entry`
    (`TMNOFLAGS`), `xa_end_entry` (`TMSUCCESS`), `xa_prepare_entry`,
    `xa_commit_entry`, `xa_rollback_entry`, `xa_recover_entry`. Each
    `DB2ConnEntry` gets an XID: `gtrid` unique
@@ -392,15 +421,15 @@ such as `oracle_fdw` in the same transaction — that scenario needs PostgreSQL
 itself to act as the XA coordinator, and that capability does not exist, and
 cannot be added from this repo alone.
 
-**Verified against this system's actual PG18 headers** (not just recollection
+**Verified against this system's actual PG19 headers** (not just recollection
 of mailing-list history):
 
 - `foreign/fdwapi.h`'s `FdwRoutine` has **no** Prepare/Commit/Rollback/
   Transaction-related callback of any kind — grepping it for those terms
   returns nothing.
-- `access/twophase_rmgr.h` defines `TWOPHASE_RM_MAX_ID` as a **fixed,
+- `access/twophase_rmgr.h` still defines `TWOPHASE_RM_MAX_ID` as a **fixed,
   compile-time array of exactly 5 entries** (`END`, `LOCK`, `PGSTAT`,
-  `MULTIXACT`, `PREDICATELOCK`). There is no slot an out-of-core extension —
+  `MULTIXACT`, `PREDICATELOCK`), unchanged from PG18. There is no slot an out-of-core extension —
   db2_fdw, oracle_fdw, or anything else — can register into.
 
 So core has no shared vocabulary today for two independent FDWs to enlist in
@@ -580,11 +609,15 @@ outside. There's no real trade-off to weigh here.
 ## Open questions to settle before coding
 
 - ~~Does the XA switch ship with the DB2 client actually in use?~~ **Resolved**
-  — verified present and functional in `libdb2.so` on the DB2 11.5 client
-  used in this environment (see above). Still worth a one-time check against
-  whatever Instant Client build CI ultimately uses, since Instant Client
-  packaging has in the past been thinner than a full server client install —
-  but there is no reason to expect the XA switch to be missing there either.
+  — verified present and functional in `libdb2.so` on the DB2 12.1.3 client
+  used in this environment (see above). It was previously also verified on
+  DB2 11.5, so it has survived a major-version change. Still worth a one-time
+  check against whatever thin-client package CI ultimately uses (e.g. the
+  IBM Data Server Driver / `clidriver`), since that packaging has in the past
+  been thinner than a full client install. There is no reason to expect the
+  XA switch to be missing there, but the same `nm -S` size check (128 bytes
+  for `db2xa_switch_std`) should be repeated so the struct layout is
+  confirmed too.
 - ~~Behavior at `two_phase_commit=off` with ≥2 connections?~~ **Resolved:
   error, don't silently fall back.** When the coordinator (item 1 above)
   finds ≥2 connections that *wrote* in one transaction (not merely ≥2 with
