@@ -1142,7 +1142,8 @@ static void appendGroupByClause(List* tlist, deparse_expr_cxt* context) {
       if (!first)
         appendStringInfoString(buf, ", ");
       first = false;
-      deparseSortGroupClause(grp->tleSortGroupRef, tlist, true, context);
+      /* DB2 has no positional GROUP BY: "GROUP BY 1" groups by the constant 1, so print the grouping expression itself. */
+      deparseSortGroupClause(grp->tleSortGroupRef, tlist, false, context);
     }
     db2Debug5("clause: %s", buf->data);
   }
