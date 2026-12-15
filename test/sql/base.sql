@@ -78,6 +78,8 @@ set log_min_messages=debug5;
 \i ./test/sql/tc034.sql
 -- running tc035.sql
 \i ./test/sql/tc035.sql
+-- running tc036.sql
+\i ./test/sql/tc036.sql
 -- running tc038.sql
 \i ./test/sql/tc038.sql
 -- running tc039.sql

@@ -1,7 +1,9 @@
 #include <postgres.h>
 #include <utils/elog.h>
 #include <access/xact.h>
+#include <fmgr.h>
 #include "db2_fdw.h"
+#include "DB2FdwXaAbi.h"
 
 /** eternal variables */
 extern bool dml_in_transaction;
@@ -9,12 +11,67 @@ extern bool dml_in_transaction;
 /** external prototypes */
 extern void         db2EndTransaction         (void* arg, int is_commit, int noerror);
 extern void         db2EndSubtransaction      (void* arg, int nest_level, int is_commit);
+extern int          db2HasOpenTransaction     (void* arg);
 
 /** local prototypes */
 void db2RegisterCallback   (void* arg);
 void db2UnregisterCallback (void* arg);
 void transactionCallback   (XactEvent event, void *arg);
 void subtransactionCallback(SubXactEvent event, SubTransactionId mySubid, SubTransactionId parentSubid, void* arg);
+static const DB2FdwXaAbi* db2XaCoordinator (void);
+static void db2PreCommit   (void* arg, int is_parallel);
+
+/* db2XaCoordinator
+ * Returns the two-phase commit coordinator published by the optional
+ * companion extension db2_fdw_xa, or NULL if it isn't loaded in this backend
+ * or isn't compatible with this build (see DB2FdwXaAbi.h). An incompatible
+ * coordinator is reported once per backend and then ignored, i.e. db2_fdw
+ * behaves as if db2_fdw_xa were not installed.
+ */
+static const DB2FdwXaAbi* db2XaCoordinator (void) {
+  static void**             slot     = NULL;
+  static const DB2FdwXaAbi* rejected = NULL;
+  const DB2FdwXaAbi*        xa       = NULL;
+
+  if (slot == NULL)
+    slot = find_rendezvous_variable (DB2_FDW_XA_RENDEZVOUS);
+  xa = (const DB2FdwXaAbi*) *slot;
+  if (xa == NULL || xa == rejected)
+    return NULL;
+  if (xa->magic       != DB2_FDW_XA_ABI_MAGIC
+   || xa->abi_major   != DB2_FDW_XA_ABI_MAJOR
+   || xa->struct_size <  DB2_FDW_XA_ABI_MIN_SIZE
+   || xa->pre_commit  == NULL) {
+    rejected = xa;
+    if (xa->magic == DB2_FDW_XA_ABI_MAGIC)
+      ereport (WARNING, (errmsg ("db2_fdw: ignoring incompatible db2_fdw_xa coordinator")
+                        , errdetail ("The coordinator provides ABI %u.%u with a %u byte struct; this db2_fdw requires ABI %d.x with at least %zu bytes."
+                                    , (unsigned) xa->abi_major, (unsigned) xa->abi_minor, (unsigned) xa->struct_size
+                                    , DB2_FDW_XA_ABI_MAJOR, (size_t) DB2_FDW_XA_ABI_MIN_SIZE)
+                        , errhint ("Install db2_fdw and db2_fdw_xa from the same release.")));
+    else
+      ereport (WARNING, (errmsg ("db2_fdw: ignoring unrecognized value in rendezvous variable \"%s\"", DB2_FDW_XA_RENDEZVOUS)));
+    return NULL;
+  }
+  return xa;
+}
+
+/* db2PreCommit
+ * Commit one DB2 connection at pre-commit time. If db2_fdw_xa is loaded, its
+ * coordinator is consulted first for every connection with an open remote
+ * transaction; without it this is exactly the plain one-phase commit.
+ */
+static void db2PreCommit (void* arg, int is_parallel) {
+  const DB2FdwXaAbi* xa = db2HasOpenTransaction (arg) ? db2XaCoordinator () : NULL;
+
+  if (xa != NULL) {
+    int verdict = xa->pre_commit (arg, is_parallel);
+    if (verdict != DB2_FDW_XA_PASSTHROUGH)
+      ereport (ERROR, (errcode (ERRCODE_FDW_ERROR)
+                      , errmsg ("db2_fdw_xa coordinator returned unsupported result %d at pre-commit", verdict)));
+  }
+  db2EndTransaction (arg, 1, 0);
+}
 
 /* db2RegisterCallback
  * Register a callback for PostgreSQL transaction events.
@@ -44,8 +101,8 @@ void transactionCallback (XactEvent event, void *arg) {
   switch (event) {
     case XACT_EVENT_PRE_COMMIT:
     case XACT_EVENT_PARALLEL_PRE_COMMIT:
-      /* remote commit */
-      db2EndTransaction (arg, 1, 0);
+      /* remote commit, via the db2_fdw_xa coordinator if one is loaded */
+      db2PreCommit (arg, event == XACT_EVENT_PARALLEL_PRE_COMMIT);
     break;
     case XACT_EVENT_PRE_PREPARE:
       ereport (ERROR, (errcode (ERRCODE_FDW_UNABLE_TO_CREATE_EXECUTION), errmsg ("cannot prepare a transaction that used remote tables")));

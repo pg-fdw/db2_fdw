@@ -10,6 +10,17 @@ extern void      db2FreeStmtHdl       (HdlEntry* handlep, DB2ConnEntry* connp);
 
 /** local prototypes */
 void             db2EndTransaction    (void* arg, int is_commit, int noerror);
+int              db2HasOpenTransaction(void* arg);
+
+/* db2HasOpenTransaction
+ * Returns nonzero if the connection (a DB2ConnEntry) has an open remote
+ * transaction, i.e. db2EndTransaction would actually commit or roll back.
+ * Lets PostgreSQL-side code, which cannot see DB2ConnEntry, skip work for
+ * cached connections the current transaction never used.
+ */
+int db2HasOpenTransaction (void* arg) {
+  return arg != NULL && ((DB2ConnEntry*) arg)->xact_level > 0;
+}
 
 /* db2EndTransaction
  * Commit or rollback the transaction.
@@ -38,9 +49,18 @@ void db2EndTransaction (void* arg, int is_commit, int noerror) {
         }
       }
     }
-    if (!found)
+    if (!found) {
+      /* On the abort / post-commit paths (noerror) an ERROR would be raised
+       * again from the abort callback and recurse until PANIC
+       * (ERRORDATA_STACK_SIZE exceeded): warn and leave the connection alone. */
+      if (noerror) {
+        db2Warning_d ("db2EndTransaction internal error", "handle %p not found in cache", arg);
+        db2Exit1();
+        return;
+      }
       /* print this trace hint, since the code will abend due to connp = NULL*/
       db2Error (FDW_ERROR, "db2EndTransaction internal error: handle not found in cache");
+    }
 
     /* release all handles of this connection, if any*/
     while (connp->handlelist != NULL)

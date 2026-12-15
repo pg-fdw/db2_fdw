@@ -10,7 +10,7 @@
     "provides": {
         "db2_fdw": {
             "abstract": "PostgreSQL Data Wrappper to DB2 databases",
-            "file": "sql/db2_fdw.sql",
+            "file": "sql/db2_fdw--19.0.0.sql",
             "docfile": "doc/db2_fdw.md",
             "version": "19.0.0"
         }

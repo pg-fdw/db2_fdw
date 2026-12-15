@@ -1,6 +1,6 @@
 # Distributed Transactions (Two-Phase Commit) — Design Plan
 
-Status: **design / not implemented**. This document plans the work needed for
+Status: **Phase 0 scaffolded** (`db2_fdw_xa/`, see "Rollout phases"); Phases 1–4 not implemented. This document plans the work needed for
 db2_fdw to keep multiple DB2 connections consistent when one PostgreSQL
 transaction spans several `db2_fdw` foreign servers (or several user mappings
 against the same server).
@@ -220,6 +220,21 @@ What stays separate despite the shared repo:
   target may also build the subdirectory.
 - **Packaging:** a separate `db2_fdw_xa` RPM, built from the same repo, so
   operators install it only when they want cross-connection atomicity.
+- **PGXN metadata: one root `META.json`, no file in `db2_fdw_xa/`.**
+  `META.json` describes the whole release package, and PGXN reads only the
+  copy at the archive root, so a `db2_fdw_xa/META.json` would be ignored.
+  `db2_fdw_xa` is not listed there yet, and should not be while it is
+  unreleased. `release_status` covers the whole package, so `db2_fdw_xa`
+  cannot be marked unstable separately, and a PGXN install runs only the
+  top-level `make`, which skips `db2_fdw_xa/`. Once `db2_fdw_xa` actually
+  coordinates commits (after Phase 2 at the earliest, more likely Phase 3),
+  release it in one step:
+  - add a second entry to the root `META.json` `provides`:
+    `"db2_fdw_xa": { "abstract": …, "file": "db2_fdw_xa/sql/db2_fdw_xa--<version>.sql", "version": "<version>" }`;
+  - add its own RPM: `db2_fdw.spec` today builds and installs only the
+    top-level extension;
+  - decide how PGXN installs build it, e.g. the opt-in top-level target
+    mentioned above.
 - **Versioning:** each extension has its own `default_version`.
   Compatibility between them is governed by the ABI magic/major/size checks,
   not by the repository layout.
@@ -429,6 +444,61 @@ COMMIT
    paths still commit correctly and that db2_fdw behaves identically either
    way at this stage. This is also where the generic-vs-DB2-specific naming
    decision for the handoff struct (see "Packaging" above) gets made.
+
+   **Phase 0 as implemented** (scaffolded, not yet released):
+   - ABI header `include/DB2FdwXaAbi.h`, ABI 1.0: the permanent header
+     (`magic`, `struct_size`, `abi_major`, `abi_minor`), then
+     `provider_version` and `int pre_commit(void *branch, int is_parallel)`.
+     `pre_commit` returns `DB2_FDW_XA_PASSTHROUGH`, the only result ABI 1.0
+     defines. db2_fdw raises `ERROR` for any other value, so a provider can
+     never make it skip a commit by accident. Taking over the commit
+     (one-phase XA, 2PC) needs a new result code or entry point in a later
+     ABI version (Phase 1/2).
+   - **Naming decision: generic contract, DB2-prefixed identifiers.** The
+     struct carries no DB2 types: a branch is an opaque `void *` owned by
+     the caller (db2_fdw passes its `DB2ConnEntry *`). Only the names
+     (`DB2FdwXaAbi`, `DB2_FDW_XA_*`) are DB2-specific. Renaming them is cheap
+     if the coordinator is ever shared with other FDWs; the semantics would
+     not have to change.
+   - The hook is called once per connection, from db2_fdw's existing
+     per-connection `transactionCallback`. It is called only for connections
+     with an open remote transaction (`db2HasOpenTransaction()`, i.e.
+     `xact_level > 0`), so cached connections a transaction never used do
+     not reach the coordinator. The coordinator does not yet see all
+     participants at once. Phase 1/2 need that (≥2-writers guard, prepare
+     log), together with the `wrote` flag from Architecture item 1. Neither
+     is part of Phase 0.
+   - An incompatible struct (wrong magic, wrong major, too small, NULL
+     `pre_commit`) produces one `WARNING` per backend and is then ignored.
+   - `db2_fdw_xa` 0.1.0 (`requires = 'db2_fdw'`) publishes the struct from
+     `_PG_init()`. Its coordinator counts calls and passes every branch
+     through. `db2_fdw_xa_stats()` / `db2_fdw_xa_reset_stats()` expose
+     per-backend counters so tests can prove the hook was consulted.
+   - `CREATE EXTENSION` alone does not load the library into other
+     backends. Until Phase 3 makes `shared_preload_libraries` mandatory, a
+     backend only routes commits through the coordinator after it loaded
+     `db2_fdw_xa` (`shared_preload_libraries`, `session_preload_libraries`,
+     `LOAD`, or calling one of its functions).
+   - Regression test `tc036` writes through two connections to the same DB2
+     database: server `sample` (`dbserver 'SAMPLE'`) and its own server
+     `sample_xa` (`dbserver 'sample'`). The connection cache compares
+     `dbserver` case-sensitively, while DB2 resolves the alias
+     case-insensitively. Each connection updates a different table (ORG,
+     DEPARTMENT), so they cannot block each other. The test commits and rolls
+     back once without and once with the companion loaded.
+   - Writing `tc036` exposed connection-cache bugs that had made any
+     transaction using ≥2 DB2 connections fail. They are fixed as part of
+     Phase 0 because no multi-connection test can run without them:
+     `db2AllocConnHdl()` moved `connlist` to the newest entry, so older
+     connections fell off the list; COMMIT then raised `handle not found in
+     cache`, and because `db2EndTransaction()` raised that even with
+     `noerror` set, the abort callback recursed into `PANIC:
+     ERRORDATA_STACK_SIZE exceeded`. Before it crashed, that COMMIT had
+     already committed the second connection: the half-committed state this
+     whole plan is about, observed for real. `db2FreeConnHdl()` likewise
+     dropped the rest of the list when it freed the head, so
+     `db2_close_connections()` left connections open (the `tc009`
+     `CLI0125E Function sequence error` in earlier expected output).
 2. **Phase 1 — XA plumbing (in `db2_fdw_xa`).** Add the XA branch wrapper and
    wire `xa_open`/`xa_start`/`xa_end` per connection alongside (not instead
    of) db2_fdw's own `SQLDriverConnect` — CLI still executes SQL, XA only
