@@ -516,6 +516,12 @@ static bool foreign_expr_walker(Node* node, foreign_glob_cxt* glob_cxt, foreign_
          * such constants, so reject every non-NULL constant that the deparser
          * cannot represent before it can leave an empty operand in remote SQL.
          */
+        /*
+         * A constant of a type the deparser has no DB2 form for (e.g. boolean, even as NULL) would be rendered as nothing at all.
+         * Array constants are rendered by deparseScalarArrayOpExpr() instead and stay shippable.
+         */
+        if (!(canHandleType(c->consttype) || c->consttype == BYTEAOID) && !type_is_array(c->consttype))
+          return false;
         if (!c->constisnull && (canHandleType(c->consttype) || c->consttype == BYTEAOID)) {
           char* rendered = datumToString(c->constvalue, c->consttype);
 
@@ -1142,7 +1148,8 @@ static void appendGroupByClause(List* tlist, deparse_expr_cxt* context) {
       if (!first)
         appendStringInfoString(buf, ", ");
       first = false;
-      deparseSortGroupClause(grp->tleSortGroupRef, tlist, true, context);
+      /* DB2 has no positional GROUP BY: "GROUP BY 1" groups by the constant 1, so print the grouping expression itself. */
+      deparseSortGroupClause(grp->tleSortGroupRef, tlist, false, context);
     }
     db2Debug5("clause: %s", buf->data);
   }

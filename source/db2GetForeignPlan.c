@@ -5,6 +5,7 @@
 #include <catalog/pg_type.h>
 #include <nodes/bitmapset.h>
 #include <nodes/makefuncs.h>
+#include <nodes/nodeFuncs.h>
 #include <optimizer/optimizer.h>
 #include <optimizer/planmain.h>
 #include <optimizer/restrictinfo.h>
@@ -37,6 +38,7 @@ extern List*  serializePlanData       (DB2FdwState* fdw_state);
        ForeignScan* db2GetForeignPlan       (PlannerInfo* root, RelOptInfo* foreignrel, Oid foreigntableid, ForeignPath* best_path, List* tlist, List* scan_clauses , Plan* outer_plan);
 static void         getUsedColumns          (Expr* expr, RelOptInfo* foreignrel, DB2ResultColumn* resCol);
 static void         copyCol2Result          (DB2ResultColumn*  resCol, DB2Column* db2Column);
+static void         setComputedResult       (DB2ResultColumn*  resCol, Expr* expr);
 
 /* postgresGetForeignPlan
  * Create ForeignScan plan node which implements selected best path
@@ -362,6 +364,9 @@ ForeignScan* db2GetForeignPlan(PlannerInfo* root, RelOptInfo* foreignrel, Oid fo
         fpinfo->resultList = resCol;
         resCol->resnum     = resnum;
         getUsedColumns ((Expr*) lfirst (cell), foreignrel, resCol);
+        /* an entry without any column, like a constant, has no column layout to borrow */
+        if (resCol->colName == NULL)
+          setComputedResult (resCol, (Expr*) lfirst (cell));
         db2Debug3("result column %d: %s", resCol->resnum, resCol->colName);
         resnum++;
       }
@@ -574,7 +579,8 @@ static void getUsedColumns (Expr* expr, RelOptInfo* foreignrel, DB2ResultColumn*
           col->used           = 1;
           col->pkey           = 0;
           col->val_size       = 24;
-          col->noencerr       = fpinfo->db2Table->cols[0]->noencerr; // use same noencerr as first column 
+          /* use same noencerr as first column; a join whose output needs no column (COUNT(*) over a join) has none */
+          col->noencerr       = (fpinfo->db2Table->ncols > 0) ? fpinfo->db2Table->cols[0]->noencerr : NO_ENC_ERR_NULL;
           copyCol2Result(resCol,col);
         } else {
           db2Debug4("count aggref->args: %d",list_length(aggref->args));
@@ -797,6 +803,59 @@ static void getUsedColumns (Expr* expr, RelOptInfo* foreignrel, DB2ResultColumn*
     }
   }
   db2Exit3();
+}
+
+/* setComputedResult
+ * Describe a result column whose expression references no column, such as a constant in the select list
+ * of a pushed-down aggregate ("SELECT 1, COUNT(*) ..."). Without a column there is no DB2 layout to borrow,
+ * and an undescribed result column is bound without a buffer, so fetching fails with SQLSTATE 22003.
+ * Like every other result it is fetched as a string and converted with the PostgreSQL type's input function.
+ */
+static void setComputedResult (DB2ResultColumn* resCol, Expr* expr) {
+  Oid    pgtype;
+  size_t len = 256;
+
+  db2Entry4();
+  if (IsA(expr, TargetEntry))
+    expr = ((TargetEntry*) expr)->expr;
+  pgtype = exprType((Node*) expr);
+  /* a string constant can be longer than the default buffer; DB2 returns it unchanged */
+  if (IsA(expr, Const) && !((Const*) expr)->constisnull && ((Const*) expr)->constlen == -1) {
+    size_t textlen = VARSIZE_ANY_EXHDR(DatumGetPointer(((Const*) expr)->constvalue));
+    if (textlen + 1 > len)
+      len = textlen + 1;
+  }
+  resCol->colName     = db2strdup("constant", "resCol->colName");
+  resCol->pgname      = db2strdup("constant", "resCol->pgname");
+  resCol->pgtype      = pgtype;
+  resCol->pgtypmod    = exprTypmod((Node*) expr);
+  resCol->pgattnum    = 0;
+  resCol->colNulls    = 1;
+  resCol->colScale    = 0;
+  resCol->noencerr    = NO_ENC_ERR_NULL;
+  switch (pgtype) {
+    case INT2OID:
+    case INT4OID:
+    case INT8OID:
+    case FLOAT4OID:
+    case FLOAT8OID:
+    case NUMERICOID:
+      /* SQL_DOUBLE: the numeric string path, which also turns a decimal comma into a point */
+      resCol->colType     = 8;
+      resCol->colCodepage = 0;
+      len                 = 64;
+      break;
+    default:
+      /* SQL_VARCHAR */
+      resCol->colType     = 12;
+      resCol->colCodepage = 1208;
+      break;
+  }
+  resCol->colSize  = len - 1;
+  resCol->colChars = len - 1;
+  resCol->colBytes = len - 1;
+  resCol->val_size = len;
+  db2Exit4();
 }
 
 /* copyCol2Result
