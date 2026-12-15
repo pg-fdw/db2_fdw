@@ -87,9 +87,13 @@ declares them (symbol sizes from `nm -S`, confirmed by dumping raw slots):
   that said "the static switches leave `xa_complete_entry` NULL" were most
   likely caused by this misreading.
 
-The non-static `_std` switch (`db2xa_switch_std`) is therefore the right one
-for a single-threaded caller like a PostgreSQL backend. It is also the only
-one that can safely be declared with the standard struct.
+Only the `_std` switches can safely be declared with the standard struct.
+Of the two, the **static** one, `db2xa_switch_static_std`, is the one to use.
+An earlier draft recommended the dynamic `db2xa_switch_std`; the Phase 1
+prototype disproved that (see "Phase 1 prototype results" below). With
+dynamic registration, `xa_start` returns `XAER_PROTO`, and DB2 instead calls
+an `ax_reg()` the transaction manager must export and that must hand out the
+XID. The static switch lets the coordinator start every branch explicitly.
 
 PostgreSQL core has no generic "foreign transaction manager" to lean on here:
 a "global/foreign transaction manager for FDWs" patch set has circulated on
@@ -349,26 +353,33 @@ only change is the one `find_rendezvous_variable` lookup described under
 2. **XA branch wrapper** (`db2_fdw_xa`'s own `DB2Xa.h`/`db2Xa*.c` — this is
    the one component that does need to link against `-ldb2` itself, same as
    db2_fdw does, since it calls the switch's entry points directly)
-   No `dlopen`/`dlsym` needed — `db2xa_switch_std` (the dynamic-registration
-   variant of the `xa_switch_t` struct, see above) lives directly in
-   `libdb2.so`, which db2_fdw already links via `-ldb2`. Declare it
-   `extern struct xa_switch_t db2xa_switch_std;` against a local `xa_switch_t`
+   No `dlopen`/`dlsym` needed — `db2xa_switch_static_std` (the
+   static-registration variant of the `xa_switch_t` struct, see above) lives
+   directly in `libdb2.so`, which db2_fdw already links via `-ldb2`. Declare it
+   `extern struct xa_switch_t db2xa_switch_static_std;` against a local `xa_switch_t`
    definition and call its entry points directly. The DB2 12.1.3 client ships
    no X/Open `xa.h` under `$DB2_HOME/include`. Its `sqlxa.h` is not a
    substitute: it defines DB2's own indoubt-administration API
    (`SQLXA_XID`, `db2XaListIndTrans`, `db2XaRecoverStruct`, …), not
    `xa_switch_t`. So the wrapper carries its own spec-conformant
-   `xa_switch_t`/`XID` definitions, and it must bind to the `_std` switch
-   only (see the layout note above). The entry points used are `xa_open_entry`, `xa_start_entry`
-   (`TMNOFLAGS`), `xa_end_entry` (`TMSUCCESS`), `xa_prepare_entry`,
-   `xa_commit_entry`, `xa_rollback_entry`, `xa_recover_entry`. Each
-   `DB2ConnEntry` gets an XID: `gtrid` unique
-   per backend-transaction (e.g. `<node>.<backend pid>.<local xid>`, ≤64 bytes
-   per the XA spec), `bqual` = the connection's branch index, so every DB2
-   connection in one PostgreSQL transaction shares a `gtrid` with distinct
-   `bqual`s. Since a backend is single-threaded, DB2's thread-association XA
-   semantics collapse to a simple 1:1 mapping — much simpler than the
-   multi-threaded TP-monitor case DB2's XA support is normally built for.
+   `xa_switch_t`/`XID` definitions, and it must bind to the static `_std`
+   switch only (see the layout note above). The entry points used are
+   `xa_open_entry`, `xa_start_entry` (`TMNOFLAGS`), `xa_end_entry`
+   (`TMSUCCESS`), `xa_prepare_entry`, `xa_commit_entry`,
+   `xa_rollback_entry`, `xa_recover_entry`, `xa_close_entry`.
+
+   **A branch is per database, not per connection** (prototype result).
+   DB2 allows one resource manager (`xa_open`) per database per process, and
+   every CLI connection to that database opened after the `xa_open` joins its
+   branch. So the coordinator keys branches by database: each `xa_open`ed
+   database gets an `rmid`, and each database touched in one PostgreSQL
+   transaction gets an XID with a shared `gtrid` (unique per backend
+   transaction, e.g. `<node>.<backend pid>.<local xid>`, ≤64 bytes per the XA
+   spec) and a distinct `bqual`. Several db2_fdw connections to the same
+   database share that database's branch. Since a backend is
+   single-threaded, DB2's thread-association XA semantics collapse to a
+   simple mapping — much simpler than the multi-threaded TP-monitor case
+   DB2's XA support is normally built for.
 
 3. **Durable prepare log** (`db2_fdw_xa`'s own `xactLog.c`, on-disk directory
    `$PGDATA/pg_db2_fdw_xact/`, modeled on how core's own
@@ -427,6 +438,102 @@ COMMIT
     xa_commit(B) --------------------------------> OK
     delete prepare-log
 ```
+
+## Phase 1 prototype results (DB2 12.1.3)
+
+A standalone C program (`db2_fdw_xa/tools/xaspike.c`, not part of the
+build; its header lists the scenarios), linked with `-ldb2` like db2_fdw,
+drove XA through the switch and SQL through CLI against `SAMPLE` and `SAMPLE1` on the dev DB2
+server (DB2 for Linux x86-64, client 12.1.3, user `db2app`). Each result
+was checked from a separate process that never called `xa_open`, reading
+committed data only.
+
+| Scenario | Result |
+|---|---|
+| Dynamic switch `db2xa_switch_std` | `xa_start` → `XAER_PROTO`; DB2 calls the TM's `ax_reg()` on the first SQL statement instead and expects it to return the XID. Not usable without implementing dynamic registration. |
+| Static switch `db2xa_switch_static_std`: `xa_open`, connect, `xa_start`, insert, `xa_end`, `xa_prepare`, `xa_commit` | all `XA_OK`; `xa_recover` lists the prepared branch with our `formatID`/`gtrid`/`bqual`; row committed |
+| One-phase: `xa_end`, `xa_commit(TMONEPHASE)` | `XA_OK`, row committed, no prepare round trip |
+| Rollback: `xa_end`, `xa_rollback` | `XA_OK`, row gone |
+| Read-only branch: `xa_prepare` | `XA_RDONLY` (no commit needed) |
+| Two databases (`SAMPLE`, `SAMPLE1`), one `gtrid`, two branches, both write, prepare both, commit both | all `XA_OK`, both rows committed |
+| Crash: prepare, process exits without commit; new process `xa_open`, `xa_recover`, `xa_commit` | branch survives the process, is listed by `xa_recover`, commits; a reader meanwhile saw 0 rows without waiting on a lock |
+| CLI connection opened **after** `xa_open` | `SQL_ATTR_HANDLE_XA_ASSOCIATED = 1`; its SQL runs inside the active branch |
+| CLI connection opened **before** `xa_open` | stays `XA_ASSOCIATED = 0`; its SQL is a plain local transaction that `xa_rollback` does not touch |
+| SQL on an XA connection **outside** any branch, then `SQLEndTran(COMMIT)` | allowed (local transaction) |
+| `SQLEndTran(COMMIT)` **inside** an active branch | rejected: `SQL0925N SQL COMMIT invalid for application execution environment` |
+| Second `xa_open` for the same database (`DB=sample` after `DB=SAMPLE`) | `XAER_INVAL`; both connections then belong to the first RM's branch |
+| New connection to a database **not** `xa_open`ed, in a process that has called `xa_open` | fails: `SQL1248N Database "SAMPLE1" not defined with the transaction manager`, **even after `xa_close`** |
+
+The `xa_open` string used: `DB=<catalog alias>,UID=<user>,PWD=<password>`.
+
+### Consequences for the design
+
+1. **Static switch.** Use `db2xa_switch_static_std`; the coordinator calls
+   `xa_start` itself. (Corrected above.)
+2. **`xa_open` must precede db2_fdw's `SQLDriverConnect`.** A connection
+   opened earlier can never join a branch. db2_fdw therefore needs a second
+   hook into `db2_fdw_xa`, called in `db2AllocConnHdl()` before it connects
+   (ABI 1.1: append a `before_connect` entry point). Connections that are
+   already cached when the companion becomes active stay outside XA.
+3. **XA mode is per backend, not per server.** After the first `xa_open` in a
+   backend, every later connection to any other database fails unless that
+   database is `xa_open`ed first. So once `db2_fdw_xa` enrolls anything in a
+   backend, it must `xa_open` **every** database db2_fdw connects to from then
+   on, including servers with `two_phase_commit=off`. Those simply never get
+   an `xa_start`: their SQL runs as local transactions outside any branch, and
+   db2_fdw's existing `SQLEndTran` path still commits them (allowed outside a
+   branch). The simplest consistent rule: when `db2_fdw_xa` is loaded, it
+   `xa_open`s before every new db2_fdw connection; `two_phase_commit` only
+   decides whether a transaction on that server is started as a branch.
+4. **Branch granularity is the database.** Two db2_fdw servers pointing at
+   the same database share one RM and one branch. For the guard and the
+   commit decision, the unit to count is "databases written", not
+   `DB2ConnEntry`s. Mixing an `on` and an `off` server for the same database
+   in one transaction would put the `off` server's work into the branch, so
+   `two_phase_commit` must be consistent per database; Phase 1 rejects a
+   mismatch with an ERROR.
+5. **db2_fdw must not `SQLEndTran` an enrolled connection.** Inside a branch
+   that fails with `SQL0925N`. The coordinator has to take over the commit for
+   enrolled databases (`xa_end` + `xa_commit(TMONEPHASE)` for one database,
+   prepare/commit for several), and tell db2_fdw to skip its own
+   `SQLEndTran` but still reset the connection's state (`xact_level`, handles).
+   That needs the "handled" result ABI 1.0 deliberately left out, i.e. a new
+   result code or entry point in ABI 1.1 (also abort: `xa_end` +
+   `xa_rollback` instead of `SQLEndTran(ROLLBACK)`).
+6. **Recovery filters by our XIDs.** `xa_recover` returns every in-doubt
+   branch of the database, and our `formatID` comes back unchanged, so
+   Phase 3 must only touch XIDs with its own `formatID` (and node prefix in
+   `gtrid`), never another TM's branches.
+7. **Tests need two different databases.** `tc036`'s trick (`dbserver
+   'SAMPLE'` vs `'sample'`) yields two `DB2ConnEntry`s but, under XA, one RM
+   and one branch (`XAER_INVAL` for the second `xa_open`). Phase 1/2 tests
+   use `SAMPLE` and `SAMPLE1`.
+
+### Still open after the prototype
+
+**Accepted by the maintainer on 2026-12-15:** if the first two limits below
+hold, a backend with `db2_fdw_xa` active does not support them. Phase 1
+documents that and fails with a clear ERROR naming the cause; it does not
+try to work around them.
+
+- **Two DB2 users on the same database** in one backend (two user mappings).
+  The second `xa_open` for the same database is expected to fail with
+  `XAER_INVAL` as above, which would make such a backend impossible once the
+  companion is active. Not verified: no second DB2 user was available.
+- **JWT authentication** (`jwt_token` user-mapping option): the `xa_open`
+  string takes `UID`/`PWD`; whether it can carry a token is unknown. Given
+  consequence 3, a backend with the companion active could then not connect
+  to JWT-authenticated servers at all.
+- **Re-verifying:** rerun `xaspike` (see its header) on any new DB2 client
+  version, and on the thin `clidriver` package, before relying on these
+  results there.
+- **`dbserver` values that are not catalog aliases** (DSNs only in
+  `db2dsdriver.cfg`, or full connection strings): `xa_open`'s `DB=` was only
+  tested with catalog aliases.
+- **Writers blocked by an in-doubt branch**: readers were not blocked
+  (currently committed semantics); writers touching the same rows will be
+  until the branch is resolved. Expected, but relevant for the Phase 3
+  resolver's urgency.
 
 ## Rollout phases
 
@@ -578,7 +685,7 @@ one transaction. What would be required to create one:
 3. **A GID scheme that survives translation across resource managers.** Core
    hands each participant one opaque id; each FDW then maps it into whatever
    its remote side needs — db2_fdw into an XA `XID` (gtrid/bqual) via the
-   `db2xa_switch_std` struct confirmed working above, oracle_fdw into
+   `db2xa_switch_static_std` struct confirmed working above, oracle_fdw into
    Oracle's own XA switch (OCI exposes one, `xaosw`, in `libclntsh.so` — same
    shape of problem, different library and GID rules), postgres_fdw into a
    remote's *native* `PREPARE TRANSACTION`/`COMMIT PREPARED` with the GID as
@@ -743,7 +850,7 @@ outside. There's no real trade-off to weigh here.
   IBM Data Server Driver / `clidriver`), since that packaging has in the past
   been thinner than a full client install. There is no reason to expect the
   XA switch to be missing there, but the same `nm -S` size check (128 bytes
-  for `db2xa_switch_std`) should be repeated so the struct layout is
+  for `db2xa_switch_static_std`) should be repeated so the struct layout is
   confirmed too.
 - ~~Behavior at `two_phase_commit=off` with ≥2 connections?~~ **Resolved:
   error, don't silently fall back.** When the coordinator (item 1 above)
@@ -762,7 +869,10 @@ outside. There's no real trade-off to weigh here.
   a silent assumption. This also means Phase 1 must ship the GUC/option and
   this guard *together*: there should never be a released state where ≥2
   connections silently commit independently without the operator having
-  chosen that.
+  chosen that. **Confirmed by the maintainer on 2026-12-15**, accepting the
+  visible behavior change; until the connection cache fix (`889a0ac`) such
+  transactions crashed at COMMIT anyway. Per the prototype results, the unit
+  counted is databases written, not connections.
 - ~~Connection lifecycle vs. in-flight branches?~~ **Resolved as two concrete
   fixes.** Checked against the code: `db2CloseConnections()`
   (`source/db2CloseConnections.c:51,105`) calls `SQLDisconnect` and then
