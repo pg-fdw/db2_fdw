@@ -620,6 +620,26 @@ try to work around them.
    when `db2_fdw_xa` isn't installed at all (≥2 connections + no companion
    extension present is just another form of "`two_phase_commit` can't
    actually be `on`").
+
+   **Phase 1 progress:**
+   - **ABI 1.1 (done, `db2_fdw_xa` 0.2.0).** Appended to `DB2FdwXaAbi`:
+     `before_connect(dbserver, user, password, jwt_token)` (called before
+     `SQLDriverConnect`; the provider will `xa_open` here and may raise an
+     ERROR), `connected(branch, dbserver, user)`, `disconnected(branch)`
+     (before the connection is freed), and `abort_branch(branch,
+     is_parallel)`. New result `DB2_FDW_XA_HANDLED` for `pre_commit` and
+     `abort_branch`: the provider ended the branch, so db2_fdw skips
+     `SQLEndTran` and only resets its state (`db2ForgetTransaction()`).
+     Compatibility: `DB2_FDW_XA_ABI_MIN_SIZE` stays at the 1.0 size, and each
+     1.1 field is used only if `DB2_FDW_XA_HAS()` finds it inside the
+     provider's `struct_size`. A provider returns `HANDLED` only for
+     connections it enrolled through `before_connect`/`connected`, which only
+     a ≥1.1 consumer calls, so a 1.0 consumer never sees it. Verified on PG19
+     with the Phase 0 build in both mixes (1.1 db2_fdw + 1.0 companion: only
+     `pre_commit` called; 1.0 db2_fdw + 1.1 companion: only `pre_commit`
+     used), in addition to `tc036` on PG 19 and 18 down to 14.
+   - **Next:** the `two_phase_commit` server option and the begin-of-transaction
+     hook (`xa_start`), then the XA branch wrapper and the per-database guard.
 3. **Phase 2 — real 2PC for the ≥2-connection case (in `db2_fdw_xa`)**, using
    the prepare/commit log. Needs a soak-test procedure that kills DB2
    connectivity to one server between prepare and commit (hard to script

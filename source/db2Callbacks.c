@@ -11,6 +11,7 @@ extern bool dml_in_transaction;
 /** external prototypes */
 extern void         db2EndTransaction         (void* arg, int is_commit, int noerror);
 extern void         db2EndSubtransaction      (void* arg, int nest_level, int is_commit);
+extern void         db2ForgetTransaction      (void* arg);
 extern int          db2HasOpenTransaction     (void* arg);
 
 /** local prototypes */
@@ -18,8 +19,12 @@ void db2RegisterCallback   (void* arg);
 void db2UnregisterCallback (void* arg);
 void transactionCallback   (XactEvent event, void *arg);
 void subtransactionCallback(SubXactEvent event, SubTransactionId mySubid, SubTransactionId parentSubid, void* arg);
+void db2XaBeforeConnect    (const char* dbserver, const char* user, const char* password, const char* jwt_token);
+void db2XaConnected        (void* conn, const char* dbserver, const char* user);
+void db2XaDisconnected     (void* conn);
 static const DB2FdwXaAbi* db2XaCoordinator (void);
 static void db2PreCommit   (void* arg, int is_parallel);
+static void db2Abort       (void* arg, int is_parallel);
 
 /* db2XaCoordinator
  * Returns the two-phase commit coordinator published by the optional
@@ -66,11 +71,71 @@ static void db2PreCommit (void* arg, int is_parallel) {
 
   if (xa != NULL) {
     int verdict = xa->pre_commit (arg, is_parallel);
+    if (verdict == DB2_FDW_XA_HANDLED) {
+      /* committed through XA: SQLEndTran is not allowed on this connection */
+      db2ForgetTransaction (arg);
+      return;
+    }
     if (verdict != DB2_FDW_XA_PASSTHROUGH)
       ereport (ERROR, (errcode (ERRCODE_FDW_ERROR)
                       , errmsg ("db2_fdw_xa coordinator returned unsupported result %d at pre-commit", verdict)));
   }
   db2EndTransaction (arg, 1, 0);
+}
+
+/* db2Abort
+ * Roll back one DB2 connection when the local transaction aborts. A
+ * coordinator offering abort_branch (ABI 1.1) is consulted first. Runs during
+ * abort, so nothing here may raise an ERROR.
+ */
+static void db2Abort (void* arg, int is_parallel) {
+  const DB2FdwXaAbi* xa = db2HasOpenTransaction (arg) ? db2XaCoordinator () : NULL;
+
+  if (xa != NULL && DB2_FDW_XA_HAS (xa, abort_branch)) {
+    int verdict = xa->abort_branch (arg, is_parallel);
+    if (verdict == DB2_FDW_XA_HANDLED) {
+      /* rolled back through XA: SQLEndTran is not allowed on this connection */
+      db2ForgetTransaction (arg);
+      return;
+    }
+    if (verdict != DB2_FDW_XA_PASSTHROUGH)
+      ereport (WARNING, (errmsg ("db2_fdw_xa coordinator returned unsupported result %d at abort, rolling back with SQLEndTran", verdict)));
+  }
+  db2EndTransaction (arg, 0, 1);
+}
+
+/* db2XaBeforeConnect
+ * Called before db2_fdw opens a new DB2 connection. A coordinator offering
+ * before_connect (ABI 1.1) must xa_open the database now: DB2 only enrolls
+ * connections opened after that. The coordinator may raise an ERROR to
+ * refuse the connection.
+ */
+void db2XaBeforeConnect (const char* dbserver, const char* user, const char* password, const char* jwt_token) {
+  const DB2FdwXaAbi* xa = db2XaCoordinator ();
+
+  if (xa != NULL && DB2_FDW_XA_HAS (xa, before_connect))
+    xa->before_connect (dbserver, user, password, jwt_token);
+}
+
+/* db2XaConnected
+ * Called once a new DB2 connection is open and cached.
+ */
+void db2XaConnected (void* conn, const char* dbserver, const char* user) {
+  const DB2FdwXaAbi* xa = db2XaCoordinator ();
+
+  if (xa != NULL && DB2_FDW_XA_HAS (xa, connected))
+    xa->connected (conn, dbserver, user);
+}
+
+/* db2XaDisconnected
+ * Called before a DB2 connection is closed and freed, so the coordinator
+ * drops every reference to it.
+ */
+void db2XaDisconnected (void* conn) {
+  const DB2FdwXaAbi* xa = db2XaCoordinator ();
+
+  if (xa != NULL && DB2_FDW_XA_HAS (xa, disconnected))
+    xa->disconnected (conn);
 }
 
 /* db2RegisterCallback
@@ -119,8 +184,8 @@ void transactionCallback (XactEvent event, void *arg) {
     break;
     case XACT_EVENT_ABORT:
     case XACT_EVENT_PARALLEL_ABORT:
-      /* remote rollback */
-      db2EndTransaction (arg, 0, 1);
+      /* remote rollback, via the db2_fdw_xa coordinator if one is loaded */
+      db2Abort (arg, event == XACT_EVENT_PARALLEL_ABORT);
     break;
   }
   dml_in_transaction = false;
