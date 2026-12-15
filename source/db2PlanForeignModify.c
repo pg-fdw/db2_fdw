@@ -350,6 +350,7 @@ static DB2FdwState* copyPlanData (DB2FdwState* orig) {
   copy->user              = db2strdup(orig->user, "copy->user");
   copy->password          = db2strdup(orig->password, "copy->password");
   copy->jwt_token         = db2strdup(orig->jwt_token, "copy->jwt_token");
+  copy->two_phase_commit  = orig->two_phase_commit;
   copy->session           = NULL;
   copy->query             = NULL;
   copy->paramList         = NULL;

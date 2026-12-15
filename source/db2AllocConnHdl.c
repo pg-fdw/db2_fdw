@@ -10,6 +10,8 @@ extern char      db2Message[ERRBUFSIZE];/* contains DB2 error messages, set by d
 extern void      db2RegisterCallback  (void* arg);
 extern SQLRETURN db2CheckErr          (SQLRETURN status, SQLHANDLE handle, SQLSMALLINT handleType, int line, char* file);
 extern int       guessDb2ClientCodepage(void);
+extern void      db2XaBeforeConnect   (const char* dbserver, const char* user, const char* password, const char* jwt_token);
+extern void      db2XaConnected       (void* conn, const char* dbserver, const char* user);
 
 /** local prototypes */
        DB2ConnEntry*    db2AllocConnHdl      (DB2EnvEntry* envp,const char* srvname, char* user, char* password, char* jwt_token);
@@ -31,6 +33,10 @@ DB2ConnEntry* db2AllocConnHdl(DB2EnvEntry* envp,const char* srvname, char* user,
     int connStrLen;
     SQLCHAR outConnStr[1024];
     SQLSMALLINT outConnStrLen;
+
+    /* let the db2_fdw_xa coordinator, if loaded, xa_open the database first:
+     * DB2 only enrolls connections opened after that (may raise an ERROR) */
+    db2XaBeforeConnect (srvname, user, password, jwt_token);
 
     /* create connection handle */
     rc = SQLAllocHandle(SQL_HANDLE_DBC, envp->henv, &hdbc);
@@ -109,6 +115,7 @@ DB2ConnEntry* db2AllocConnHdl(DB2EnvEntry* envp,const char* srvname, char* user,
       connp = insertconnEntry (envp->connlist, srvname, user, password, jwt_token, hdbc);
       if (envp->connlist == NULL)
         envp->connlist = connp;
+      db2XaConnected (connp, srvname, user);
 
       /* set Autocommit off */
       rc = SQLSetConnectAttr(hdbc, SQL_ATTR_AUTOCOMMIT, (SQLPOINTER)SQL_AUTOCOMMIT_OFF, SQL_IS_UINTEGER);
@@ -176,6 +183,7 @@ static DB2ConnEntry* insertconnEntry(DB2ConnEntry* start, const char* srvname, c
   new->handlelist = NULL;
   new->hdbc       = hdbc;
   new->xact_level = 0;
+  new->two_phase_commit = 0;
   db2Exit2(": %x",new);
   return new;
 }

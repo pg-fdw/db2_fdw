@@ -27,6 +27,7 @@ typedef struct db2FdwState {
   char*               user;                   // DB2 username
   char*               password;               // DB2 password
   char*               jwt_token;              // JWT token for authentication (alternative to user/password)
+  int                 two_phase_commit;       // server option two_phase_commit (0/1)
   DB2Session*         session;                // encapsulates the active DB2 session
   char*               query;                  // query we issue against DB2
   List*               params;                 // list of parameters needed for the query

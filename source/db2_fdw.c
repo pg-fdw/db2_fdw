@@ -51,6 +51,7 @@ bool dml_in_transaction = false;
  */
 DB2FdwOption valid_options[] = {
   {OPT_DBSERVER         , ForeignServerRelationId     , true },
+  {OPT_TWO_PHASE_COMMIT , ForeignServerRelationId     , false},
   {OPT_USER             , UserMappingRelationId       , false},
   {OPT_PASSWORD         , UserMappingRelationId       , false},
   {OPT_JWT_TOKEN        , UserMappingRelationId       , false},
@@ -84,7 +85,8 @@ regproc* output_funcs;
 
 /** db2_utils
  */
-extern DB2Session*      db2GetSession              (const char* connectstring, char* user, char* password, char* jwt_token, int curlevel);
+extern bool             optionIsTrue               (const char* value);
+extern DB2Session*      db2GetSession              (const char* connectstring, char* user, char* password, char* jwt_token, int two_phase_commit, int curlevel);
 extern void             db2CloseConnections        (void);
 extern void             db2ClientVersion           (DB2Session* session, char* version);
 extern void             db2ServerVersion           (DB2Session* session, char* version);
@@ -208,10 +210,11 @@ PGDLLEXPORT Datum db2_fdw_validator (PG_FUNCTION_ARGS) {
                 )
               );
     }
-    /* check valid values for "readonly", "key" and "no_encoding_error" */
+    /* check valid values for "readonly", "key", "no_encoding_error" and "two_phase_commit" */
     if (strcmp (def->defname, OPT_READONLY         ) == 0 
     ||  strcmp (def->defname, OPT_KEY              ) == 0  
-    ||  strcmp (def->defname, OPT_NO_ENCODING_ERROR) == 0) {
+    ||  strcmp (def->defname, OPT_NO_ENCODING_ERROR) == 0
+    ||  strcmp (def->defname, OPT_TWO_PHASE_COMMIT ) == 0) {
       char *val = STRVAL(def->arg);
       if (pg_strcasecmp (val, "on"  ) != 0 && pg_strcasecmp (val, "off"  ) != 0
       &&  pg_strcasecmp (val, "yes" ) != 0 && pg_strcasecmp (val, "no"   ) != 0
@@ -422,6 +425,7 @@ PGDLLEXPORT Datum db2_diag (PG_FUNCTION_ARGS) {
     char*               password  = NULL;
     char*               dbserver  = NULL;
     char*               jwt_token = NULL;
+    int                 two_phase_commit = 0;
     char srv_version[256];
     char cli_version[256];
 
@@ -452,9 +456,11 @@ PGDLLEXPORT Datum db2_diag (PG_FUNCTION_ARGS) {
       user      = (strcmp (def->defname, OPT_USER)      == 0) ? STRVAL(def->arg) : user;
       password  = (strcmp (def->defname, OPT_PASSWORD)  == 0) ? STRVAL(def->arg) : password;
       jwt_token = (strcmp (def->defname, OPT_JWT_TOKEN) == 0) ? STRVAL(def->arg) : jwt_token;
+      if (strcmp (def->defname, OPT_TWO_PHASE_COMMIT) == 0)
+        two_phase_commit = optionIsTrue (STRVAL(def->arg));
     }
     /* connect to DB2 database */
-    session = db2GetSession (dbserver, user, password, jwt_token, 1);
+    session = db2GetSession (dbserver, user, password, jwt_token, two_phase_commit, 1);
     /* get the client version */
 
     db2ClientVersion (session, cli_version);

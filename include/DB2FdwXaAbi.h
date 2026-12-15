@@ -41,12 +41,22 @@
 
 #define DB2_FDW_XA_ABI_MAGIC   0x44325841u   /* 'D2XA'                          */
 #define DB2_FDW_XA_ABI_MAJOR   1             /* bump on ANY incompatible change */
-#define DB2_FDW_XA_ABI_MINOR   0             /* bump on additive-only change    */
+#define DB2_FDW_XA_ABI_MINOR   1             /* bump on additive-only change    */
 
-/* return values of pre_commit */
-#define DB2_FDW_XA_PASSTHROUGH 0  /* coordinator did nothing: db2_fdw commits the branch itself */
-/* ABI 1.0 defines no other value. db2_fdw raises an ERROR for anything else,
- * so a provider can never make db2_fdw skip a commit by accident. */
+/* return values of pre_commit (ABI 1.0) and abort_branch (ABI 1.1) */
+#define DB2_FDW_XA_PASSTHROUGH 0  /* coordinator did nothing: db2_fdw ends the branch itself (SQLEndTran) */
+#define DB2_FDW_XA_HANDLED     1  /* ABI 1.1: coordinator ended the branch (e.g. xa_end + xa_commit);
+                                   * db2_fdw must not call SQLEndTran, only reset its own state */
+/* A provider returns DB2_FDW_XA_HANDLED only for connections it enrolled
+ * through before_connect/connected (ABI 1.1). Only consumers of ABI >= 1.1
+ * call those, so an ABI 1.0 consumer, which raises an ERROR for any result
+ * other than DB2_FDW_XA_PASSTHROUGH, never sees it. */
+
+/* Example: does the provider's struct contain a usable "field"?
+ *   DB2_FDW_XA_HAS(xa, before_connect) */
+#define DB2_FDW_XA_HAS(xa, field) \
+  ((xa)->struct_size >= offsetof(DB2FdwXaAbi, field) + sizeof(((DB2FdwXaAbi*) 0)->field) \
+   && (xa)->field != NULL)
 
 typedef struct DB2FdwXaAbi {
   /* --- permanent header, identical in every ABI version --- */
@@ -64,8 +74,49 @@ typedef struct DB2FdwXaAbi {
    *   branch       opaque handle identifying the connection; stable for as long
    *                as the connection stays cached in the backend
    *   is_parallel  nonzero for XACT_EVENT_PARALLEL_PRE_COMMIT
-   * May ereport(ERROR) to abort the local transaction. */
+   * Returns DB2_FDW_XA_PASSTHROUGH (db2_fdw commits with SQLEndTran) or, for a
+   * connection enrolled through the ABI 1.1 hooks, DB2_FDW_XA_HANDLED (the
+   * provider committed it). May ereport(ERROR) to abort the local transaction. */
   int         (*pre_commit)(void* branch, int is_parallel);
+
+  /* --- ABI 1.1 --- */
+
+  /* Called by db2_fdw before it opens a new DB2 connection (SQLDriverConnect).
+   * DB2 only enrolls connections opened after the database was xa_open'ed,
+   * and after the first xa_open in a process it refuses connections to any
+   * database that was not (SQL1248N), so the provider must xa_open here.
+   *   dbserver     db2_fdw's dbserver option (DSN / catalog alias)
+   *   user         DB2 user, or NULL (JWT authentication)
+   *   password     password, or NULL
+   *   jwt_token    JWT token, or NULL
+   * May ereport(ERROR) to refuse the connection. */
+  void        (*before_connect)(const char* dbserver, const char* user, const char* password, const char* jwt_token);
+
+  /* Called after the connection is open and cached: from now on "branch"
+   * identifies it in every other call. dbserver/user as in before_connect. */
+  void        (*connected)(void* branch, const char* dbserver, const char* user);
+
+  /* Called before db2_fdw closes the connection and frees "branch". The
+   * provider must drop every reference to it. Must not ereport(ERROR). */
+  void        (*disconnected)(void* branch);
+
+  /* Called by db2_fdw at XACT_EVENT_ABORT / XACT_EVENT_PARALLEL_ABORT once per
+   * branch that has an open remote transaction, before db2_fdw rolls it back.
+   * Returns DB2_FDW_XA_PASSTHROUGH (db2_fdw rolls back with SQLEndTran) or
+   * DB2_FDW_XA_HANDLED (the provider rolled it back, e.g. xa_end + xa_rollback).
+   * Runs during abort: must not ereport(ERROR), report problems as WARNING. */
+  int         (*abort_branch)(void* branch, int is_parallel);
+
+  /* Called by db2_fdw when it begins a remote transaction on a connection,
+   * before the first SQL statement of the local transaction runs on it.
+   *   two_phase_commit  the server option two_phase_commit (0/1) of the
+   *                     foreign server being used. All servers that use the
+   *                     same connection within one local transaction must
+   *                     agree, db2_fdw raises an ERROR otherwise.
+   * The provider starts its XA branch here (xa_start) if it enrolls the
+   * connection. May ereport(ERROR); the remote transaction then counts as
+   * not begun, so neither pre_commit nor abort_branch is called for it. */
+  void        (*begin_transaction)(void* branch, int two_phase_commit);
 
   /* later minor versions append new fields here, never earlier */
 } DB2FdwXaAbi;

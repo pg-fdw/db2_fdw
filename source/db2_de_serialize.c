@@ -50,6 +50,8 @@ DB2FdwState* deserializePlanData (List* list) {
   state->password          = deserializeSecretString(list_nth(list, idx++));
   /* jwt-token */
   state->jwt_token         = deserializeSecretString(list_nth(list, idx++));
+  /* two_phase_commit */
+  state->two_phase_commit  = (int) DatumGetInt32 (((Const*)list_nth(list, idx++))->constvalue);
   /* query */
   state->query             = deserializeString(list_nth(list, idx++));
   /* DB2 prefetch count */
@@ -252,6 +254,8 @@ List* serializePlanData (DB2FdwState* fdwState) {
   result = lappend (result, serializeString (fdwState->password));
   /* jwt_token */
   result = lappend (result, serializeString (fdwState->jwt_token));
+  /* two_phase_commit */
+  result = lappend (result, serializeLong (fdwState->two_phase_commit));
   /* query */
   result = lappend (result, serializeString (fdwState->query));
   /* DB2 prefetch count */

@@ -10,7 +10,16 @@ extern void      db2FreeStmtHdl       (HdlEntry* handlep, DB2ConnEntry* connp);
 
 /** local prototypes */
 void             db2EndTransaction    (void* arg, int is_commit, int noerror);
+void             db2ForgetTransaction (void* arg);
 int              db2HasOpenTransaction(void* arg);
+static void      db2FinishTransaction (void* arg, int action, int noerror);
+
+/* actions of db2FinishTransaction */
+#define DB2_END_ROLLBACK 0   /* SQLEndTran(SQL_ROLLBACK)                          */
+#define DB2_END_COMMIT   1   /* SQLEndTran(SQL_COMMIT)                            */
+#define DB2_END_FORGET   2   /* no SQLEndTran: the db2_fdw_xa coordinator ended
+                              * the transaction (xa_commit / xa_rollback); only
+                              * reset db2_fdw's own state                        */
 
 /* db2HasOpenTransaction
  * Returns nonzero if the connection (a DB2ConnEntry) has an open remote
@@ -28,12 +37,29 @@ int db2HasOpenTransaction (void* arg) {
  * If "noerror" is true, don't throw errors.
  */
 void db2EndTransaction (void* arg, int is_commit, int noerror) {
+  db2FinishTransaction (arg, is_commit ? DB2_END_COMMIT : DB2_END_ROLLBACK, noerror);
+}
+
+/* db2ForgetTransaction
+ * The db2_fdw_xa coordinator has already committed or rolled back the
+ * transaction of this connection through XA (where SQLEndTran is not
+ * allowed, SQL0925N). Release the statement handles and mark the connection
+ * as having no open transaction. Never throws.
+ */
+void db2ForgetTransaction (void* arg) {
+  db2FinishTransaction (arg, DB2_END_FORGET, 1);
+}
+
+/* db2FinishTransaction
+ * Common part of db2EndTransaction and db2ForgetTransaction.
+ */
+static void db2FinishTransaction (void* arg, int action, int noerror) {
   DB2ConnEntry* connp = NULL;
   DB2EnvEntry*  envp  = NULL;
   int           found = 0;
   SQLRETURN     rc    = 0;
 
-  db2Entry1("(arg:%x, is_commit:%d, noerror:%d)",arg,is_commit,noerror);
+  db2Entry1("(arg:%x, action:%d, noerror:%d)",arg,action,noerror);
   /* do nothing if there is no transaction */
   if (((DB2ConnEntry*) arg)->xact_level == 0) {
     db2Debug2("there is no transaction");
@@ -67,7 +93,9 @@ void db2EndTransaction (void* arg, int is_commit, int noerror) {
       db2FreeStmtHdl(connp->handlelist, connp);
 
     /* commit or rollback */
-    if (is_commit) {
+    if (action == DB2_END_FORGET) {
+      db2Debug2("db2_fdw::db2EndTransaction: remote transaction already ended by db2_fdw_xa");
+    } else if (action == DB2_END_COMMIT) {
       db2Debug2("db2_fdw::db2EndTransaction: commit remote transaction");
       rc = SQLEndTran(SQL_HANDLE_DBC, connp->hdbc, SQL_COMMIT);
       rc = db2CheckErr(rc, connp->hdbc, SQL_HANDLE_DBC, __LINE__, __FILE__);

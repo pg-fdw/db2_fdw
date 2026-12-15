@@ -10,16 +10,18 @@ extern DB2ConnEntry* db2AllocConnHdl      (DB2EnvEntry* envp,const char* srvname
 extern DB2EnvEntry*  db2AllocEnvHdl       (void);
 extern DB2ConnEntry* findconnEntry        (DB2ConnEntry* start, const char* srvname, const char* user, const char* jwttok);
 extern void          db2SetSavepoint      (DB2Session* session, int nest_level);
+extern void          db2XaBegin           (void* conn, int two_phase_commit);
 
 /** local prototypes */
-DB2Session*          db2GetSession        (const char* srvname, char* user, char* password, char* jwt_token, int curlevel);
+DB2Session*          db2GetSession        (const char* srvname, char* user, char* password, char* jwt_token, int two_phase_commit, int curlevel);
 
 /* db2GetSession
  * Look up an DB2 connection in the cache, create a new one if there is none.
  * The result is an allocated data structure containing the connection.
+ * "two_phase_commit" is the server option of the foreign server being used.
  * "curlevel" is the current PostgreSQL transaction level.
  */
-DB2Session* db2GetSession (const char* srvname, char* user, char* password, char* jwt_token, int curlevel) {
+DB2Session* db2GetSession (const char* srvname, char* user, char* password, char* jwt_token, int two_phase_commit, int curlevel) {
   DB2Session*   session = NULL;
   DB2EnvEntry*  envp    = NULL;
   DB2ConnEntry* connp   = NULL;
@@ -42,8 +44,18 @@ DB2Session* db2GetSession (const char* srvname, char* user, char* password, char
     connp = db2AllocConnHdl(envp, srvname, user, password, jwt_token);
   }
   if (connp->xact_level <= 0) {
-    db2Debug2("db2_fdw::db2GetSession: begin serializable remote transaction");
-    connp->xact_level = 1;
+    db2Debug2("db2_fdw::db2GetSession: begin serializable remote transaction (two_phase_commit: %d)", two_phase_commit);
+    /* let the db2_fdw_xa coordinator, if loaded, start its branch first;
+     * if it raises an ERROR, the remote transaction is not begun */
+    db2XaBegin (connp, two_phase_commit);
+    connp->two_phase_commit = two_phase_commit;
+    connp->xact_level       = 1;
+  } else if (connp->two_phase_commit != two_phase_commit) {
+    /* foreign servers with the same dbserver and user share this connection,
+     * and with it one remote transaction: they must agree on two_phase_commit */
+    db2Error_df (FDW_ERROR, "foreign servers sharing a DB2 connection disagree on two_phase_commit"
+                , "connection to dbserver \"%s\" began this transaction with two_phase_commit %s, now used with %s; set the option to the same value on every foreign server with this dbserver and user"
+                , srvname, connp->two_phase_commit ? "on" : "off", two_phase_commit ? "on" : "off");
   }
 
   /* allocate a data structure pointing to the cached entries */

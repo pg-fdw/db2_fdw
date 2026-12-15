@@ -12,6 +12,7 @@ extern char         db2Message[ERRBUFSIZE];/* contains DB2 error messages, set b
 extern SQLRETURN db2CheckErr          (SQLRETURN status, SQLHANDLE handle, SQLSMALLINT handleType, int line, char* file);
 extern void      db2UnregisterCallback(void* arg);
 extern void      db2FreeEnvHdl        (DB2EnvEntry* envp);
+extern void      db2XaDisconnected    (void* conn);
 
 /** local prototypes */
        void      db2CloseConnections  (void);
@@ -46,6 +47,9 @@ static void db2FreeConnHdl(DB2EnvEntry* envp, DB2ConnEntry* connp){
     if (silent) return;
     else db2Error (FDW_ERROR, "closeSession internal error: connp is null");
   }
+
+  /* the db2_fdw_xa coordinator, if loaded, must forget this connection */
+  db2XaDisconnected (connp);
 
   /* terminate the session */
   db2Debug3("connp->hdbc: %x",connp->hdbc);

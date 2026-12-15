@@ -14,7 +14,8 @@
 -- passes every connection back for db2_fdw's own one-phase commit, so commit
 -- and rollback must behave identically with and without it. The only visible
 -- difference is db2_fdw_xa_stats(), which proves db2_fdw consulted the
--- coordinator once per connection with an open remote transaction.
+-- coordinator once per connection with an open remote transaction at commit
+-- and abort, and on every connect and disconnect (ABI 1.1 hooks).
 --
 -- Requires db2_fdw_xa to be installed (make -C db2_fdw_xa install).
 -- Loading db2_fdw_xa cannot be undone in a backend, so the test ends with \c
@@ -63,7 +64,10 @@ COMMIT;
 --
 -- Part 2: db2_fdw_xa loaded (calling its function loads the library)
 --
-CREATE EXTENSION IF NOT EXISTS db2_fdw_xa;
+-- install the oldest version and update it, to exercise the upgrade scripts
+CREATE EXTENSION db2_fdw_xa VERSION '0.1.0';
+ALTER EXTENSION db2_fdw_xa UPDATE;
+SELECT extversion FROM pg_extension WHERE extname = 'db2_fdw_xa';
 SELECT db2_fdw_xa_reset_stats();
 SELECT * FROM db2_fdw_xa_stats();
 
@@ -76,7 +80,7 @@ SELECT * FROM db2_fdw_xa_stats();
 SELECT deptnumb, location FROM sample.org WHERE deptnumb = 10;
 SELECT deptno, deptname FROM tc036.department WHERE deptno = 'A00';
 
--- rollback across both connections: no pre-commit, so the counters must not move
+-- rollback across both connections: abort_branch consulted for both, both passed through
 SELECT db2_fdw_xa_reset_stats();
 BEGIN;
 UPDATE sample.org       SET location = 'TC036 xa rbk' WHERE deptnumb = 10;
@@ -93,11 +97,19 @@ SELECT 1 AS local_only;
 COMMIT;
 SELECT * FROM db2_fdw_xa_stats();
 
--- revert to baseline
+-- connections closed and opened while the coordinator is loaded go through
+-- disconnected, before_connect and connected (one per cached connection)
+SELECT db2_fdw_xa_reset_stats();
+SELECT db2_close_connections();
+SELECT disconnected_calls > 0 AS closed_through_coordinator FROM db2_fdw_xa_stats();
+SELECT db2_fdw_xa_reset_stats();
+
+-- revert to baseline, over two new connections
 BEGIN;
 UPDATE sample.org       SET location = :'org_loc'   WHERE deptnumb = 10;
 UPDATE tc036.department SET deptname = :'dept_name' WHERE deptno = 'A00';
 COMMIT;
+SELECT * FROM db2_fdw_xa_stats();
 SELECT deptnumb, location FROM sample.org WHERE deptnumb = 10;
 SELECT deptno, deptname FROM tc036.department WHERE deptno = 'A00';
 

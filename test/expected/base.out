@@ -630,7 +630,7 @@ select * from sample.sales;
 explain (analyze,verbose) select * from sample.employee a, sample.sales b where a.lastname = b.sales_person;
                                                                                                                                                                                       QUERY PLAN                                                                                                                                                                                       
 ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
- Foreign Scan  (cost=200.00..424.60 rows=928 width=362) (actual time=3.939..26.658 rows=41.00 loops=1)
+ Foreign Scan  (cost=200.00..424.60 rows=928 width=362) (actual time=3.923..26.530 rows=41.00 loops=1)
    Output: a.empno, a.firstnme, a.midinit, a.lastname, a.workdept, a.phoneno, a.hiredate, a.job, a.edlevel, a.sex, a.birthdate, a.salary, a.bonus, a.comm, b.sales_date, b.sales_person, b.region, b.sales
    DB2 query: SELECT r1."EMPNO", r1."FIRSTNME", r1."MIDINIT", r1."LASTNAME", r1."WORKDEPT", r1."PHONENO", r1."HIREDATE", r1."JOB", r1."EDLEVEL", r1."SEX", r1."BIRTHDATE", r1."SALARY", r1."BONUS", r1."COMM", r2."SALES_DATE", r2."SALES_PERSON", r2."REGION", r2."SALES" FROM ("DB2INST1"."EMPLOYEE" r1 INNER JOIN "DB2INST1"."SALES" r2 ON (((r1."LASTNAME" = r2."SALES_PERSON"))))
    DB2 plan: 
@@ -720,8 +720,8 @@ explain (analyze,verbose) select * from sample.employee a, sample.sales b where 
    DB2 plan: 
  Planning:
    Buffers: shared hit=8
- Planning Time: 4.428 ms
- Execution Time: 28.578 ms
+ Planning Time: 4.493 ms
+ Execution Time: 28.478 ms
 (92 rows)
 
 select * from sample.employee a, sample.sales b where a.lastname = b.sales_person;
@@ -774,7 +774,7 @@ select * from sample.employee a, sample.sales b where a.lastname = b.sales_perso
 explain (analyze,verbose) select * from sample.employee a join sample.sales b on a.lastname = b.sales_person;
                                                                                                                                                                                       QUERY PLAN                                                                                                                                                                                       
 ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
- Foreign Scan  (cost=200.00..424.60 rows=928 width=362) (actual time=1.959..31.551 rows=41.00 loops=1)
+ Foreign Scan  (cost=200.00..424.60 rows=928 width=362) (actual time=2.930..43.317 rows=41.00 loops=1)
    Output: a.empno, a.firstnme, a.midinit, a.lastname, a.workdept, a.phoneno, a.hiredate, a.job, a.edlevel, a.sex, a.birthdate, a.salary, a.bonus, a.comm, b.sales_date, b.sales_person, b.region, b.sales
    DB2 query: SELECT r1."EMPNO", r1."FIRSTNME", r1."MIDINIT", r1."LASTNAME", r1."WORKDEPT", r1."PHONENO", r1."HIREDATE", r1."JOB", r1."EDLEVEL", r1."SEX", r1."BIRTHDATE", r1."SALARY", r1."BONUS", r1."COMM", r2."SALES_DATE", r2."SALES_PERSON", r2."REGION", r2."SALES" FROM ("DB2INST1"."EMPLOYEE" r1 INNER JOIN "DB2INST1"."SALES" r2 ON (((r1."LASTNAME" = r2."SALES_PERSON"))))
    DB2 plan: 
@@ -862,8 +862,8 @@ explain (analyze,verbose) select * from sample.employee a join sample.sales b on
    DB2 plan: End of section
    DB2 plan: 
    DB2 plan: 
- Planning Time: 4.402 ms
- Execution Time: 33.503 ms
+ Planning Time: 4.452 ms
+ Execution Time: 45.267 ms
 (90 rows)
 
 select * from sample.employee a join sample.sales b on a.lastname = b.sales_person;
@@ -998,7 +998,7 @@ FDW options: (schema 'DB2INST1', "table" 'EMPLOYEE')
 explain (analyze,verbose) select min(salary),max(salary),avg(salary),sum(salary +comm + bonus),count(*) from sample.employee;
                                                                  QUERY PLAN                                                                 
 --------------------------------------------------------------------------------------------------------------------------------------------
- Foreign Scan  (cost=121.72..144.35 rows=1 width=136) (actual time=2.535..2.597 rows=1.00 loops=1)
+ Foreign Scan  (cost=121.72..144.35 rows=1 width=136) (actual time=2.458..2.539 rows=1.00 loops=1)
    Output: (min(salary)), (max(salary)), (avg(salary)), (sum(((salary + comm) + bonus))), (count(*))
    DB2 query: SELECT MIN("SALARY"), MAX("SALARY"), AVG("SALARY"), SUM((("SALARY" + "COMM") + "BONUS")), COUNT(*) FROM "DB2INST1"."EMPLOYEE"
    DB2 plan: 
@@ -1067,8 +1067,8 @@ explain (analyze,verbose) select min(salary),max(salary),avg(salary),sum(salary 
    DB2 plan: 
  Planning:
    Buffers: shared hit=20
- Planning Time: 3.783 ms
- Execution Time: 3.653 ms
+ Planning Time: 3.144 ms
+ Execution Time: 3.610 ms
 (71 rows)
 
 select min(salary),max(salary),avg(salary),sum(salary +comm + bonus),count(*) from sample.employee;
@@ -1081,7 +1081,7 @@ select min(salary),max(salary),avg(salary),sum(salary +comm + bonus),count(*) fr
 explain (analyze,verbose) select empno, firstnme,lastname, salary + bonus + comm from sample.employee where salary > 43840.01 and lastname like 'L%';
                                                                                    QUERY PLAN                                                                                    
 ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
- Foreign Scan on sample.employee  (cost=100.00..116.89 rows=1 width=150) (actual time=2.921..4.171 rows=3.00 loops=1)
+ Foreign Scan on sample.employee  (cost=100.00..116.89 rows=1 width=150) (actual time=2.515..3.023 rows=3.00 loops=1)
    Output: empno, firstnme, lastname, ((salary + bonus) + comm)
    DB2 query: SELECT "EMPNO", "FIRSTNME", "LASTNAME", "SALARY", "BONUS", "COMM" FROM "DB2INST1"."EMPLOYEE" WHERE (("SALARY" > 43840.01)) AND (("LASTNAME" LIKE 'L%' ESCAPE '\'))
    DB2 plan: 
@@ -1150,8 +1150,8 @@ explain (analyze,verbose) select empno, firstnme,lastname, salary + bonus + comm
    DB2 plan: 
  Planning:
    Buffers: shared hit=3
- Planning Time: 2.921 ms
- Execution Time: 5.301 ms
+ Planning Time: 2.949 ms
+ Execution Time: 4.123 ms
 (71 rows)
 
 select empno, firstnme,lastname, salary + bonus + comm from sample.employee where salary > 43840.01 and lastname like 'L%';
@@ -1391,7 +1391,7 @@ SELECT count(*) FROM sample.employee;
 EXPLAIN (analyze,verbose) SELECT empno, lastname, salary FROM sample.employee WHERE workdept IN ('A00','B01','E21') AND salary BETWEEN 40000 AND 70000 AND (lastname LIKE 'L%' OR lastname LIKE 'G%');
                                                                                                                                  QUERY PLAN                                                                                                                                 
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
- Foreign Scan on sample.employee  (cost=100.00..127.26 rows=1 width=90) (actual time=3.715..4.122 rows=3.00 loops=1)
+ Foreign Scan on sample.employee  (cost=100.00..127.26 rows=1 width=90) (actual time=3.305..3.687 rows=3.00 loops=1)
    Output: empno, lastname, salary, workdept
    DB2 query: SELECT "EMPNO", "LASTNAME", "SALARY", "WORKDEPT" FROM "DB2INST1"."EMPLOYEE" WHERE (("SALARY" >= 40000)) AND (("SALARY" <= 70000)) AND (("WORKDEPT"  IN ('A00', 'B01', 'E21'))) AND ((("LASTNAME" LIKE 'L%' ESCAPE '\') OR ("LASTNAME" LIKE 'G%' ESCAPE '\')))
    DB2 plan: 
@@ -1467,8 +1467,8 @@ EXPLAIN (analyze,verbose) SELECT empno, lastname, salary FROM sample.employee WH
    DB2 plan: End of section
    DB2 plan: 
    DB2 plan: 
- Planning Time: 4.507 ms
- Execution Time: 5.335 ms
+ Planning Time: 3.592 ms
+ Execution Time: 4.683 ms
 (78 rows)
 
 SELECT empno, lastname, salary FROM sample.employee WHERE workdept IN ('A00','B01','E21') AND salary BETWEEN 40000 AND 70000 AND (lastname LIKE 'L%' OR lastname LIKE 'G%') ORDER BY empno;
@@ -1501,7 +1501,7 @@ FROM sample.employee;
 EXPLAIN (analyze,verbose) SELECT empno, lastname, salary FROM sample.employee LIMIT 5;
                                                      QUERY PLAN                                                      
 ---------------------------------------------------------------------------------------------------------------------
- Foreign Scan on sample.employee  (cost=100.00..101.11 rows=5 width=90) (actual time=1.865..2.414 rows=5.00 loops=1)
+ Foreign Scan on sample.employee  (cost=100.00..101.11 rows=5 width=90) (actual time=1.833..2.394 rows=5.00 loops=1)
    Output: empno, lastname, salary
    DB2 query: SELECT "EMPNO", "LASTNAME", "SALARY" FROM "DB2INST1"."EMPLOYEE" FETCH FIRST 5 ROWS ONLY
    DB2 plan: 
@@ -1563,8 +1563,8 @@ EXPLAIN (analyze,verbose) SELECT empno, lastname, salary FROM sample.employee LI
    DB2 plan: End of section
    DB2 plan: 
    DB2 plan: 
- Planning Time: 2.201 ms
- Execution Time: 3.370 ms
+ Planning Time: 2.348 ms
+ Execution Time: 3.363 ms
 (64 rows)
 
 SELECT empno, lastname, salary FROM sample.employee LIMIT 5;
@@ -1580,7 +1580,7 @@ SELECT empno, lastname, salary FROM sample.employee LIMIT 5;
 EXPLAIN (analyze,verbose) SELECT empno, lastname, salary FROM sample.employee LIMIT 5 OFFSET 2;
                                                      QUERY PLAN                                                      
 ---------------------------------------------------------------------------------------------------------------------
- Foreign Scan on sample.employee  (cost=100.05..101.16 rows=5 width=90) (actual time=2.336..2.909 rows=5.00 loops=1)
+ Foreign Scan on sample.employee  (cost=100.05..101.16 rows=5 width=90) (actual time=2.306..2.861 rows=5.00 loops=1)
    Output: empno, lastname, salary
    DB2 query: SELECT "EMPNO", "LASTNAME", "SALARY" FROM "DB2INST1"."EMPLOYEE" OFFSET 2 ROWS FETCH NEXT 5 ROWS ONLY
    DB2 plan: 
@@ -1644,8 +1644,8 @@ EXPLAIN (analyze,verbose) SELECT empno, lastname, salary FROM sample.employee LI
    DB2 plan: End of section
    DB2 plan: 
    DB2 plan: 
- Planning Time: 2.247 ms
- Execution Time: 3.932 ms
+ Planning Time: 2.184 ms
+ Execution Time: 3.823 ms
 (66 rows)
 
 SELECT empno, lastname, salary FROM sample.employee LIMIT 5 OFFSET 2;
@@ -1661,9 +1661,9 @@ SELECT empno, lastname, salary FROM sample.employee LIMIT 5 OFFSET 2;
 EXPLAIN (analyze,verbose) SELECT empno, lastname, salary FROM sample.employee ORDER BY salary DESC, empno LIMIT 5 OFFSET 2;
                                                                   QUERY PLAN                                                                   
 -----------------------------------------------------------------------------------------------------------------------------------------------
- Limit  (cost=100.47..101.64 rows=5 width=90) (actual time=2.588..3.102 rows=5.00 loops=1)
+ Limit  (cost=100.47..101.64 rows=5 width=90) (actual time=2.417..2.918 rows=5.00 loops=1)
    Output: empno, lastname, salary
-   ->  Foreign Scan on sample.employee  (cost=100.00..267.96 rows=718 width=90) (actual time=2.285..3.100 rows=7.00 loops=1)
+   ->  Foreign Scan on sample.employee  (cost=100.00..267.96 rows=718 width=90) (actual time=2.164..2.916 rows=7.00 loops=1)
          Output: empno, lastname, salary
          DB2 query: SELECT "EMPNO", "LASTNAME", "SALARY" FROM "DB2INST1"."EMPLOYEE" ORDER BY "SALARY" DESC NULLS FIRST, "EMPNO" ASC NULLS LAST
          DB2 plan: 
@@ -1746,8 +1746,8 @@ EXPLAIN (analyze,verbose) SELECT empno, lastname, salary FROM sample.employee OR
          DB2 plan: 
  Planning:
    Buffers: shared hit=12
- Planning Time: 2.596 ms
- Execution Time: 4.157 ms
+ Planning Time: 2.625 ms
+ Execution Time: 3.900 ms
 (87 rows)
 
 SELECT empno, lastname, salary FROM sample.employee ORDER BY salary DESC, empno LIMIT 5 OFFSET 2;
@@ -1774,7 +1774,7 @@ PREPARE
 EXPLAIN (analyze,verbose) EXECUTE act_by_no(10);
                                                    QUERY PLAN                                                   
 ----------------------------------------------------------------------------------------------------------------
- Foreign Scan on sample.act  (cost=100.00..119.98 rows=4 width=88) (actual time=4.437..4.501 rows=1.00 loops=1)
+ Foreign Scan on sample.act  (cost=100.00..119.98 rows=4 width=88) (actual time=4.552..4.618 rows=1.00 loops=1)
    Output: actno, actkwd, actdesc
    DB2 query: SELECT "ACTNO", "ACTKWD", "ACTDESC" FROM "DB2INST1"."ACT" WHERE (("ACTNO" = 10))
    DB2 plan: 
@@ -1847,8 +1847,8 @@ EXPLAIN (analyze,verbose) EXECUTE act_by_no(10);
    DB2 plan: End of section
    DB2 plan: 
    DB2 plan: 
- Planning Time: 1.237 ms
- Execution Time: 4.914 ms
+ Planning Time: 1.225 ms
+ Execution Time: 5.135 ms
 (75 rows)
 
 EXECUTE act_by_no(10);
@@ -1961,7 +1961,7 @@ INSERT 0 1
 SELECT * FROM sample.remotetable;
   col1  |   col2   |   col3   |   col4   |  col5  |  col6  |   col7   |    col8    |   col9   |   col10    |  col11   | col12 | col13 | col14  | col15  | col16  | col17  | col18  | col19  | col20  | col21  | col22  | col23  |           col24            |  col25   | col26  | col27  | col28  
 --------+----------+----------+----------+--------+--------+----------+------------+----------+------------+----------+-------+-------+--------+--------+--------+--------+--------+--------+--------+--------+--------+--------+----------------------------+----------+--------+--------+--------
- 581927 | sometext | sometext | sometext | [NULL] | [NULL] | sometext | 2026-12-15 | 19:37:57 | 2026-12-15 | 19:37:57 |   999 | AA    | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | 2026-12-15 19:37:56.956877 | sometext | [NULL] | [NULL] | [NULL]
+ 581927 | sometext | sometext | sometext | [NULL] | [NULL] | sometext | 2026-12-15 | 19:48:07 | 2026-12-15 | 19:48:07 |   999 | AA    | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | 2026-12-15 19:48:07.063639 | sometext | [NULL] | [NULL] | [NULL]
  581928 | sometext | sometext | sometext | [NULL] | [NULL] | sometext | 2025-12-31 | 12:24:00 | 2025-12-31 | 12:24:00 |   999 | AA    | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | 2025-12-31 12:24:00.988    | sometext | [NULL] | [NULL] | [NULL]
  681928 | sometext | sometext | sometext | [NULL] | [NULL] | sometext | 2025-12-31 | 12:24:00 | 2025-12-31 | 12:24:00 |   998 | AA    | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | [NULL] | 2025-12-31 12:24:00.988    | sometext | [NULL] | [NULL] | [NULL]
 (3 rows)
@@ -2027,7 +2027,7 @@ FDW options: (schema 'DB2INST1', "table" 'TBCFILEENTRY_SAMPLE')
 EXPLAIN (analyze,verbose)  SELECT * from sample.tbcfileentry_sample;
                                                                                             QUERY PLAN                                                                                             
 ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
- Foreign Scan on sample.tbcfileentry_sample  (cost=100.00..124.74 rows=67 width=1196) (actual time=10.068..764.257 rows=926.00 loops=1)
+ Foreign Scan on sample.tbcfileentry_sample  (cost=100.00..124.74 rows=67 width=1196) (actual time=9.508..1066.240 rows=1287.00 loops=1)
    Output: tbcfientid, filename, filepath, filesize, filetype, checksum, owner, created_at, modified_at, status, description
    DB2 query: SELECT "TBCFIENTID", "FILENAME", "FILEPATH", "FILESIZE", "FILETYPE", "CHECKSUM", "OWNER", "CREATED_AT", "MODIFIED_AT", "STATUS", "DESCRIPTION" FROM "DB2INST1"."TBCFILEENTRY_SAMPLE"
    DB2 plan: 
@@ -2077,8 +2077,8 @@ EXPLAIN (analyze,verbose)  SELECT * from sample.tbcfileentry_sample;
    DB2 plan: 
  Planning:
    Buffers: shared hit=59
- Planning Time: 2.546 ms
- Execution Time: 765.722 ms
+ Planning Time: 2.533 ms
+ Execution Time: 1067.640 ms
 (52 rows)
 
 EXPLAIN (verbose) SELECT PERCENTILE_CONT(0.5)
@@ -2439,7 +2439,7 @@ FDW options: (schema 'DB2INST1', "table" 'EMPLOYEE')
 explain (analyze,verbose) select * from sample.employee where lastname between 'LUTZ' and 'LEE' order by lastname;
                                                                                                                                          QUERY PLAN                                                                                                                                          
 ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
- Foreign Scan on sample.employee  (cost=100.00..114.56 rows=1 width=258) (actual time=2.943..2.944 rows=0.00 loops=1)
+ Foreign Scan on sample.employee  (cost=100.00..114.56 rows=1 width=258) (actual time=2.713..2.714 rows=0.00 loops=1)
    Output: empno, firstnme, midinit, lastname, workdept, phoneno, hiredate, job, edlevel, sex, birthdate, salary, bonus, comm
    DB2 query: SELECT "EMPNO", "FIRSTNME", "MIDINIT", "LASTNAME", "WORKDEPT", "PHONENO", "HIREDATE", "JOB", "EDLEVEL", "SEX", "BIRTHDATE", "SALARY", "BONUS", "COMM" FROM "DB2INST1"."EMPLOYEE" WHERE (("LASTNAME" >= 'LUTZ')) AND (("LASTNAME" <= 'LEE')) ORDER BY "LASTNAME" ASC NULLS LAST
    DB2 plan: 
@@ -2493,8 +2493,8 @@ explain (analyze,verbose) select * from sample.employee where lastname between '
    DB2 plan: End of section
    DB2 plan: 
    DB2 plan: 
- Planning Time: 4.137 ms
- Execution Time: 4.480 ms
+ Planning Time: 4.184 ms
+ Execution Time: 4.272 ms
 (56 rows)
 
 select * from sample.employee where lastname between 'LEE' and 'LUTZ' order by lastname;
@@ -2509,7 +2509,7 @@ select * from sample.employee where lastname between 'LEE' and 'LUTZ' order by l
 explain (analyze,verbose) select * from sample.employee where salary between 10000.00 and 60000.00 order by salary;
                                                                                                                                          QUERY PLAN                                                                                                                                         
 --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
- Foreign Scan on sample.employee  (cost=100.00..114.56 rows=1 width=258) (actual time=3.549..14.939 rows=26.00 loops=1)
+ Foreign Scan on sample.employee  (cost=100.00..114.56 rows=1 width=258) (actual time=3.544..15.002 rows=26.00 loops=1)
    Output: empno, firstnme, midinit, lastname, workdept, phoneno, hiredate, job, edlevel, sex, birthdate, salary, bonus, comm
    DB2 query: SELECT "EMPNO", "FIRSTNME", "MIDINIT", "LASTNAME", "WORKDEPT", "PHONENO", "HIREDATE", "JOB", "EDLEVEL", "SEX", "BIRTHDATE", "SALARY", "BONUS", "COMM" FROM "DB2INST1"."EMPLOYEE" WHERE (("SALARY" >= 10000.00)) AND (("SALARY" <= 60000.00)) ORDER BY "SALARY" ASC NULLS LAST
    DB2 plan: 
@@ -2595,8 +2595,8 @@ explain (analyze,verbose) select * from sample.employee where salary between 100
    DB2 plan: 
  Planning:
    Buffers: shared hit=4
- Planning Time: 4.151 ms
- Execution Time: 16.494 ms
+ Planning Time: 4.146 ms
+ Execution Time: 16.525 ms
 (88 rows)
 
 select * from sample.employee where salary between 10000.00 and 60000.00 order by salary;
@@ -2667,7 +2667,7 @@ FDW options: (schema 'DB2INST1', "table" 'EMPLOYEE')
 explain (analyze,verbose) select empno, lastname from sample.employee where substr(lastname,1,1) = 'L' order by empno;
                                                                  QUERY PLAN                                                                  
 ---------------------------------------------------------------------------------------------------------------------------------------------
- Foreign Scan on sample.employee  (cost=100.00..123.12 rows=4 width=76) (actual time=2.270..2.556 rows=3.00 loops=1)
+ Foreign Scan on sample.employee  (cost=100.00..123.12 rows=4 width=76) (actual time=2.227..2.468 rows=3.00 loops=1)
    Output: empno, lastname
    DB2 query: SELECT "EMPNO", "LASTNAME" FROM "DB2INST1"."EMPLOYEE" WHERE ((substr("LASTNAME", 1, 1) = 'L')) ORDER BY "EMPNO" ASC NULLS LAST
    DB2 plan: 
@@ -2749,8 +2749,8 @@ explain (analyze,verbose) select empno, lastname from sample.employee where subs
    DB2 plan: End of section
    DB2 plan: 
    DB2 plan: 
- Planning Time: 2.896 ms
- Execution Time: 3.448 ms
+ Planning Time: 2.936 ms
+ Execution Time: 3.370 ms
 (84 rows)
 
 select empno, lastname from sample.employee where substr(lastname,1,1) = 'L' order by empno;
@@ -2765,7 +2765,7 @@ select empno, lastname from sample.employee where substr(lastname,1,1) = 'L' ord
 explain (analyze,verbose) select empno, lastname from sample.employee where substr(lastname,2,3) = 'UTZ' order by empno;
                                                                   QUERY PLAN                                                                   
 -----------------------------------------------------------------------------------------------------------------------------------------------
- Foreign Scan on sample.employee  (cost=100.00..123.12 rows=4 width=76) (actual time=2.137..2.199 rows=1.00 loops=1)
+ Foreign Scan on sample.employee  (cost=100.00..123.12 rows=4 width=76) (actual time=2.115..2.178 rows=1.00 loops=1)
    Output: empno, lastname
    DB2 query: SELECT "EMPNO", "LASTNAME" FROM "DB2INST1"."EMPLOYEE" WHERE ((substr("LASTNAME", 2, 3) = 'UTZ')) ORDER BY "EMPNO" ASC NULLS LAST
    DB2 plan: 
@@ -2847,8 +2847,8 @@ explain (analyze,verbose) select empno, lastname from sample.employee where subs
    DB2 plan: End of section
    DB2 plan: 
    DB2 plan: 
- Planning Time: 2.900 ms
- Execution Time: 3.088 ms
+ Planning Time: 2.854 ms
+ Execution Time: 3.069 ms
 (84 rows)
 
 select empno, lastname from sample.employee where substr(lastname,2,3) = 'UTZ' order by empno;
@@ -2861,7 +2861,7 @@ select empno, lastname from sample.employee where substr(lastname,2,3) = 'UTZ' o
 explain (analyze,verbose) select empno, lastname from sample.employee where replace(lastname,'E','X') = 'LXX' order by empno;
                                                                      QUERY PLAN                                                                     
 ----------------------------------------------------------------------------------------------------------------------------------------------------
- Foreign Scan on sample.employee  (cost=100.00..123.12 rows=4 width=76) (actual time=2.089..2.151 rows=1.00 loops=1)
+ Foreign Scan on sample.employee  (cost=100.00..123.12 rows=4 width=76) (actual time=2.111..2.174 rows=1.00 loops=1)
    Output: empno, lastname
    DB2 query: SELECT "EMPNO", "LASTNAME" FROM "DB2INST1"."EMPLOYEE" WHERE ((replace("LASTNAME", 'E', 'X') = 'LXX')) ORDER BY "EMPNO" ASC NULLS LAST
    DB2 plan: 
@@ -2943,8 +2943,8 @@ explain (analyze,verbose) select empno, lastname from sample.employee where repl
    DB2 plan: End of section
    DB2 plan: 
    DB2 plan: 
- Planning Time: 2.936 ms
- Execution Time: 3.071 ms
+ Planning Time: 2.964 ms
+ Execution Time: 3.060 ms
 (84 rows)
 
 select empno, lastname from sample.employee where replace(lastname,'E','X') = 'LXX' order by empno;
@@ -2957,7 +2957,7 @@ select empno, lastname from sample.employee where replace(lastname,'E','X') = 'L
 explain (analyze,verbose) select empno, lastname from sample.employee where lpad(lastname,10,'*') = '******LUTZ' order by empno;
                                                                       QUERY PLAN                                                                       
 -------------------------------------------------------------------------------------------------------------------------------------------------------
- Foreign Scan on sample.employee  (cost=100.00..123.12 rows=4 width=76) (actual time=2.053..2.116 rows=1.00 loops=1)
+ Foreign Scan on sample.employee  (cost=100.00..123.12 rows=4 width=76) (actual time=2.079..2.143 rows=1.00 loops=1)
    Output: empno, lastname
    DB2 query: SELECT "EMPNO", "LASTNAME" FROM "DB2INST1"."EMPLOYEE" WHERE ((lpad("LASTNAME", 10, '*') = '******LUTZ')) ORDER BY "EMPNO" ASC NULLS LAST
    DB2 plan: 
@@ -3039,8 +3039,8 @@ explain (analyze,verbose) select empno, lastname from sample.employee where lpad
    DB2 plan: End of section
    DB2 plan: 
    DB2 plan: 
- Planning Time: 2.979 ms
- Execution Time: 3.034 ms
+ Planning Time: 2.988 ms
+ Execution Time: 3.052 ms
 (84 rows)
 
 select empno, lastname from sample.employee where lpad(lastname,10,'*') = '******LUTZ' order by empno;
@@ -3053,7 +3053,7 @@ select empno, lastname from sample.employee where lpad(lastname,10,'*') = '*****
 explain (analyze,verbose) select empno, lastname from sample.employee where rpad(lastname,10,'*') = 'LUTZ******' order by empno;
                                                                       QUERY PLAN                                                                       
 -------------------------------------------------------------------------------------------------------------------------------------------------------
- Foreign Scan on sample.employee  (cost=100.00..123.12 rows=4 width=76) (actual time=2.466..2.531 rows=1.00 loops=1)
+ Foreign Scan on sample.employee  (cost=100.00..123.12 rows=4 width=76) (actual time=2.044..2.131 rows=1.00 loops=1)
    Output: empno, lastname
    DB2 query: SELECT "EMPNO", "LASTNAME" FROM "DB2INST1"."EMPLOYEE" WHERE ((rpad("LASTNAME", 10, '*') = 'LUTZ******')) ORDER BY "EMPNO" ASC NULLS LAST
    DB2 plan: 
@@ -3135,8 +3135,8 @@ explain (analyze,verbose) select empno, lastname from sample.employee where rpad
    DB2 plan: End of section
    DB2 plan: 
    DB2 plan: 
- Planning Time: 2.923 ms
- Execution Time: 3.462 ms
+ Planning Time: 2.927 ms
+ Execution Time: 3.071 ms
 (84 rows)
 
 select empno, lastname from sample.employee where rpad(lastname,10,'*') = 'LUTZ******' order by empno;
@@ -3149,7 +3149,7 @@ select empno, lastname from sample.employee where rpad(lastname,10,'*') = 'LUTZ*
 explain (analyze,verbose) select empno, lastname from sample.employee where strpos(lastname,'EE') = 2 order by empno;
                                                                 QUERY PLAN                                                                
 ------------------------------------------------------------------------------------------------------------------------------------------
- Foreign Scan on sample.employee  (cost=100.00..123.12 rows=4 width=76) (actual time=2.118..2.181 rows=1.00 loops=1)
+ Foreign Scan on sample.employee  (cost=100.00..123.12 rows=4 width=76) (actual time=2.227..2.292 rows=1.00 loops=1)
    Output: empno, lastname
    DB2 query: SELECT "EMPNO", "LASTNAME" FROM "DB2INST1"."EMPLOYEE" WHERE ((INSTR("LASTNAME", 'EE') = 2)) ORDER BY "EMPNO" ASC NULLS LAST
    DB2 plan: 
@@ -3231,8 +3231,8 @@ explain (analyze,verbose) select empno, lastname from sample.employee where strp
    DB2 plan: End of section
    DB2 plan: 
    DB2 plan: 
- Planning Time: 2.888 ms
- Execution Time: 3.139 ms
+ Planning Time: 2.919 ms
+ Execution Time: 3.198 ms
 (84 rows)
 
 select empno, lastname from sample.employee where strpos(lastname,'EE') = 2 order by empno;
@@ -3245,7 +3245,7 @@ select empno, lastname from sample.employee where strpos(lastname,'EE') = 2 orde
 explain (analyze,verbose) select empno, edlevel from sample.employee where mod(edlevel,2) = 0 order by empno;
                                                             QUERY PLAN                                                             
 -----------------------------------------------------------------------------------------------------------------------------------
- Foreign Scan on sample.employee  (cost=100.00..138.23 rows=8 width=30) (actual time=2.480..5.915 rows=34.00 loops=1)
+ Foreign Scan on sample.employee  (cost=100.00..138.23 rows=8 width=30) (actual time=2.306..5.256 rows=34.00 loops=1)
    Output: empno, edlevel
    DB2 query: SELECT "EMPNO", "EDLEVEL" FROM "DB2INST1"."EMPLOYEE" WHERE ((mod("EDLEVEL", 2) = 0)) ORDER BY "EMPNO" ASC NULLS LAST
    DB2 plan: 
@@ -3327,8 +3327,8 @@ explain (analyze,verbose) select empno, edlevel from sample.employee where mod(e
    DB2 plan: End of section
    DB2 plan: 
    DB2 plan: 
- Planning Time: 2.901 ms
- Execution Time: 6.832 ms
+ Planning Time: 3.128 ms
+ Execution Time: 6.264 ms
 (84 rows)
 
 select empno, edlevel from sample.employee where mod(edlevel,2) = 0 order by empno;
@@ -3410,7 +3410,7 @@ FDW options: (schema 'DB2INST1', "table" 'EMPLOYEE')
 explain (analyze,verbose) select empno, lastname from sample.employee where translate(lastname,'AEIOU','12345') = 'L5TZ' order by empno;
                                                                           QUERY PLAN                                                                           
 ---------------------------------------------------------------------------------------------------------------------------------------------------------------
- Foreign Scan on sample.employee  (cost=100.00..123.12 rows=4 width=76) (actual time=2.123..2.186 rows=1.00 loops=1)
+ Foreign Scan on sample.employee  (cost=100.00..123.12 rows=4 width=76) (actual time=2.114..2.179 rows=1.00 loops=1)
    Output: empno, lastname
    DB2 query: SELECT "EMPNO", "LASTNAME" FROM "DB2INST1"."EMPLOYEE" WHERE ((TRANSLATE("LASTNAME", '12345', 'AEIOU') = 'L5TZ')) ORDER BY "EMPNO" ASC NULLS LAST
    DB2 plan: 
@@ -3492,8 +3492,8 @@ explain (analyze,verbose) select empno, lastname from sample.employee where tran
    DB2 plan: End of section
    DB2 plan: 
    DB2 plan: 
- Planning Time: 2.877 ms
- Execution Time: 3.100 ms
+ Planning Time: 2.960 ms
+ Execution Time: 3.115 ms
 (84 rows)
 
 select empno, lastname from sample.employee where translate(lastname,'AEIOU','12345') = 'L5TZ' order by empno;
@@ -3506,7 +3506,7 @@ select empno, lastname from sample.employee where translate(lastname,'AEIOU','12
 explain (analyze,verbose) select empno, lastname from sample.employee where translate(lastname,'AEIOU','12345') = translate('LUTZ','AEIOU','12345') order by empno;
                                                                           QUERY PLAN                                                                           
 ---------------------------------------------------------------------------------------------------------------------------------------------------------------
- Foreign Scan on sample.employee  (cost=100.00..123.12 rows=4 width=76) (actual time=0.619..0.679 rows=1.00 loops=1)
+ Foreign Scan on sample.employee  (cost=100.00..123.12 rows=4 width=76) (actual time=0.574..0.634 rows=1.00 loops=1)
    Output: empno, lastname
    DB2 query: SELECT "EMPNO", "LASTNAME" FROM "DB2INST1"."EMPLOYEE" WHERE ((TRANSLATE("LASTNAME", '12345', 'AEIOU') = 'L5TZ')) ORDER BY "EMPNO" ASC NULLS LAST
    DB2 plan: 
@@ -3588,8 +3588,8 @@ explain (analyze,verbose) select empno, lastname from sample.employee where tran
    DB2 plan: End of section
    DB2 plan: 
    DB2 plan: 
- Planning Time: 5.761 ms
- Execution Time: 2.089 ms
+ Planning Time: 2.965 ms
+ Execution Time: 1.525 ms
 (84 rows)
 
 select empno, lastname from sample.employee where translate(lastname,'AEIOU','12345') = translate('LUTZ','AEIOU','12345') order by empno;
@@ -3602,7 +3602,7 @@ select empno, lastname from sample.employee where translate(lastname,'AEIOU','12
 explain (analyze,verbose) select empno, translate(lastname,'AEIOU','12345') from sample.employee where translate(lastname,'AEIOU','12345') = translate('LUTZ','AEIOU','12345') order by empno;
                                                                                                QUERY PLAN                                                                                               
 --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
- Foreign Scan on sample.employee  (cost=100.00..123.14 rows=4 width=60) (actual time=2.242..2.315 rows=1.00 loops=1)
+ Foreign Scan on sample.employee  (cost=100.00..123.14 rows=4 width=60) (actual time=2.170..2.248 rows=1.00 loops=1)
    Output: empno, (translate((lastname)::text, 'AEIOU'::text, '12345'::text))
    DB2 query: SELECT TRANSLATE("LASTNAME", '12345', 'AEIOU'), "EMPNO", "LASTNAME" FROM "DB2INST1"."EMPLOYEE" WHERE ((TRANSLATE("LASTNAME", '12345', 'AEIOU') = 'L5TZ')) ORDER BY "EMPNO" ASC NULLS LAST
    DB2 plan: 
@@ -3683,8 +3683,8 @@ explain (analyze,verbose) select empno, translate(lastname,'AEIOU','12345') from
    DB2 plan: End of section
    DB2 plan: 
    DB2 plan: 
- Planning Time: 3.349 ms
- Execution Time: 3.277 ms
+ Planning Time: 3.164 ms
+ Execution Time: 3.227 ms
 (83 rows)
 
 select empno, translate(lastname,'AEIOU','12345') from sample.employee where translate(lastname,'AEIOU','12345') = translate('LUTZ','AEIOU','12345') order by empno;
@@ -3723,7 +3723,7 @@ FDW options: ("table" '(SELECT PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY TBCFI
 explain (analyze,verbose) select * from sample.percent;
                                                                 QUERY PLAN                                                                 
 -------------------------------------------------------------------------------------------------------------------------------------------
- Foreign Scan on sample.percent  (cost=100.00..431.64 rows=1462 width=32) (actual time=1.898..1.962 rows=1.00 loops=1)
+ Foreign Scan on sample.percent  (cost=100.00..431.64 rows=1462 width=32) (actual time=1.951..2.028 rows=1.00 loops=1)
    Output: percent
    DB2 query: SELECT "PERCENT" FROM (SELECT PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY TBCFIENTID) AS percent FROM DB2INST1.TBCFILEENTRY)
    DB2 plan: 
@@ -3797,8 +3797,8 @@ explain (analyze,verbose) select * from sample.percent;
    DB2 plan: 
  Planning:
    Buffers: shared hit=9
- Planning Time: 2.491 ms
- Execution Time: 2.187 ms
+ Planning Time: 2.576 ms
+ Execution Time: 2.265 ms
 (76 rows)
 
 select * from sample.percent;
@@ -3843,7 +3843,7 @@ FDW options: ("table" '(SELECT PERCENTILE_CONT(0.10) WITHIN GROUP (ORDER BY TBCF
 explain (analyze,verbose) select * from sample.percent3;
                                                                                                                                                                        QUERY PLAN                                                                                                                                                                        
 ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
- Foreign Scan on sample.percent3  (cost=100.00..228.36 rows=538 width=128) (actual time=2.687..2.750 rows=1.00 loops=1)
+ Foreign Scan on sample.percent3  (cost=100.00..228.36 rows=538 width=128) (actual time=2.686..2.789 rows=1.00 loops=1)
    Output: p10, p11, p12, p13
    DB2 query: SELECT "P10", "P11", "P12", "P13" FROM (SELECT PERCENTILE_CONT(0.10) WITHIN GROUP (ORDER BY TBCFIENTID) AS p10,PERCENTILE_CONT(0.11) WITHIN GROUP (ORDER BY TBCFIENTID) AS p11,PERCENTILE_CONT(0.12) WITHIN GROUP (ORDER BY TBCFIENTID) AS p12,PERCENTILE_CONT(0.13) WITHIN GROUP (ORDER BY TBCFIENTID) AS p13 FROM DB2INST1.TBCFILEENTRY)
    DB2 plan: 
@@ -3920,8 +3920,8 @@ explain (analyze,verbose) select * from sample.percent3;
    DB2 plan: 
  Planning:
    Buffers: shared hit=24
- Planning Time: 3.626 ms
- Execution Time: 3.261 ms
+ Planning Time: 3.617 ms
+ Execution Time: 3.299 ms
 (79 rows)
 
 select * from sample.percent3;
@@ -6196,7 +6196,8 @@ DROP FOREIGN TABLE
 -- passes every connection back for db2_fdw's own one-phase commit, so commit
 -- and rollback must behave identically with and without it. The only visible
 -- difference is db2_fdw_xa_stats(), which proves db2_fdw consulted the
--- coordinator once per connection with an open remote transaction.
+-- coordinator once per connection with an open remote transaction at commit
+-- and abort, and on every connect and disconnect (ABI 1.1 hooks).
 --
 -- Requires db2_fdw_xa to be installed (make -C db2_fdw_xa install).
 -- Loading db2_fdw_xa cannot be undone in a backend, so the test ends with \c
@@ -6287,8 +6288,17 @@ COMMIT
 --
 -- Part 2: db2_fdw_xa loaded (calling its function loads the library)
 --
-CREATE EXTENSION IF NOT EXISTS db2_fdw_xa;
+-- install the oldest version and update it, to exercise the upgrade scripts
+CREATE EXTENSION db2_fdw_xa VERSION '0.1.0';
 CREATE EXTENSION
+ALTER EXTENSION db2_fdw_xa UPDATE;
+ALTER EXTENSION
+SELECT extversion FROM pg_extension WHERE extname = 'db2_fdw_xa';
+ extversion 
+------------
+ 0.2.0
+(1 row)
+
 SELECT db2_fdw_xa_reset_stats();
  db2_fdw_xa_reset_stats 
 ------------------------
@@ -6296,9 +6306,9 @@ SELECT db2_fdw_xa_reset_stats();
 (1 row)
 
 SELECT * FROM db2_fdw_xa_stats();
- pre_commit_calls | passthroughs 
-------------------+--------------
-                0 |            0
+ pre_commit_calls | abort_calls | passthroughs | before_connect_calls | connected_calls | disconnected_calls | begin_calls | two_phase_begins 
+------------------+-------------+--------------+----------------------+-----------------+--------------------+-------------+------------------
+                0 |           0 |            0 |                    0 |               0 |                  0 |           0 |                0
 (1 row)
 
 -- commit across both connections: coordinator consulted for both, both passed through
@@ -6311,9 +6321,9 @@ UPDATE 1
 COMMIT;
 COMMIT
 SELECT * FROM db2_fdw_xa_stats();
- pre_commit_calls | passthroughs 
-------------------+--------------
-                2 |            2
+ pre_commit_calls | abort_calls | passthroughs | before_connect_calls | connected_calls | disconnected_calls | begin_calls | two_phase_begins 
+------------------+-------------+--------------+----------------------+-----------------+--------------------+-------------+------------------
+                2 |           0 |            2 |                    0 |               0 |                  0 |           2 |                0
 (1 row)
 
 SELECT deptnumb, location FROM sample.org WHERE deptnumb = 10;
@@ -6328,7 +6338,7 @@ SELECT deptno, deptname FROM tc036.department WHERE deptno = 'A00';
  A00    | TC036 xa commit
 (1 row)
 
--- rollback across both connections: no pre-commit, so the counters must not move
+-- rollback across both connections: abort_branch consulted for both, both passed through
 SELECT db2_fdw_xa_reset_stats();
  db2_fdw_xa_reset_stats 
 ------------------------
@@ -6344,9 +6354,9 @@ UPDATE 1
 ROLLBACK;
 ROLLBACK
 SELECT * FROM db2_fdw_xa_stats();
- pre_commit_calls | passthroughs 
-------------------+--------------
-                0 |            0
+ pre_commit_calls | abort_calls | passthroughs | before_connect_calls | connected_calls | disconnected_calls | begin_calls | two_phase_begins 
+------------------+-------------+--------------+----------------------+-----------------+--------------------+-------------+------------------
+                0 |           2 |            2 |                    0 |               0 |                  0 |           2 |                0
 (1 row)
 
 SELECT deptnumb, location FROM sample.org WHERE deptnumb = 10;
@@ -6379,12 +6389,38 @@ SELECT 1 AS local_only;
 COMMIT;
 COMMIT
 SELECT * FROM db2_fdw_xa_stats();
- pre_commit_calls | passthroughs 
-------------------+--------------
-                0 |            0
+ pre_commit_calls | abort_calls | passthroughs | before_connect_calls | connected_calls | disconnected_calls | begin_calls | two_phase_begins 
+------------------+-------------+--------------+----------------------+-----------------+--------------------+-------------+------------------
+                0 |           0 |            0 |                    0 |               0 |                  0 |           0 |                0
 (1 row)
 
--- revert to baseline
+-- connections closed and opened while the coordinator is loaded go through
+-- disconnected, before_connect and connected (one per cached connection)
+SELECT db2_fdw_xa_reset_stats();
+ db2_fdw_xa_reset_stats 
+------------------------
+ 
+(1 row)
+
+SELECT db2_close_connections();
+ db2_close_connections 
+-----------------------
+ 
+(1 row)
+
+SELECT disconnected_calls > 0 AS closed_through_coordinator FROM db2_fdw_xa_stats();
+ closed_through_coordinator 
+----------------------------
+ t
+(1 row)
+
+SELECT db2_fdw_xa_reset_stats();
+ db2_fdw_xa_reset_stats 
+------------------------
+ 
+(1 row)
+
+-- revert to baseline, over two new connections
 BEGIN;
 BEGIN
 UPDATE sample.org       SET location = :'org_loc'   WHERE deptnumb = 10;
@@ -6393,6 +6429,12 @@ UPDATE tc036.department SET deptname = :'dept_name' WHERE deptno = 'A00';
 UPDATE 1
 COMMIT;
 COMMIT
+SELECT * FROM db2_fdw_xa_stats();
+ pre_commit_calls | abort_calls | passthroughs | before_connect_calls | connected_calls | disconnected_calls | begin_calls | two_phase_begins 
+------------------+-------------+--------------+----------------------+-----------------+--------------------+-------------+------------------
+                2 |           0 |            2 |                    2 |               2 |                  0 |           2 |                0
+(1 row)
+
 SELECT deptnumb, location FROM sample.org WHERE deptnumb = 10;
  deptnumb | location 
 ----------+----------
@@ -6409,7 +6451,7 @@ SELECT deptno, deptname FROM tc036.department WHERE deptno = 'A00';
 DROP EXTENSION db2_fdw_xa;
 DROP EXTENSION
 DROP SCHEMA tc036 CASCADE;
-psql:test/sql/tc036.sql:106: NOTICE:  drop cascades to foreign table tc036.department
+psql:test/sql/tc036.sql:118: NOTICE:  drop cascades to foreign table tc036.department
 DROP SCHEMA
 DROP USER MAPPING FOR PUBLIC SERVER sample_xa;
 DROP USER MAPPING
@@ -6421,6 +6463,179 @@ set log_min_messages=debug5;
 SET
 --
 -- END of TC036
+--
+-- running tc037.sql
+\i ./test/sql/tc037.sql
+--
+-- TC037: foreign server option two_phase_commit (2PC Phase 1)
+--
+-- two_phase_commit is a boolean server option (default off). db2_fdw passes
+-- it to the db2_fdw_xa coordinator when it begins a remote transaction on a
+-- connection (begin_transaction hook), where Phase 1 will xa_start a branch.
+--
+-- Foreign servers with the same dbserver and user share one cached DB2
+-- connection, and with it one remote transaction, so within one local
+-- transaction they must agree on two_phase_commit: server tc037_on
+-- (dbserver 'SAMPLE', two_phase_commit on) shares its connection with server
+-- sample (dbserver 'SAMPLE', option not set = off).
+--
+-- Requires db2_fdw_xa to be installed. The test ends with \c, because loading
+-- db2_fdw_xa cannot be undone in a backend.
+--
+-- validator: boolean values only, and only on the foreign server
+CREATE SERVER tc037_bad FOREIGN DATA WRAPPER db2_fdw OPTIONS (dbserver 'SAMPLE', two_phase_commit 'maybe');
+psql:test/sql/tc037.sql:19: ERROR:  invalid value for option "two_phase_commit"
+HINT:  Valid values in this context are: on/yes/true or off/no/false
+CREATE FOREIGN TABLE tc037_bad (id integer) SERVER sample OPTIONS (table 'ORG', two_phase_commit 'on');
+psql:test/sql/tc037.sql:20: ERROR:  invalid option "two_phase_commit"
+HINT:  Valid options in this context are: schema, table, max_long, readonly, sample_percent, prefetch, fetchsize, batch_size, no_encoding_error
+CREATE USER MAPPING FOR CURRENT_USER SERVER sample1 OPTIONS (user 'db2app', two_phase_commit 'on');
+psql:test/sql/tc037.sql:21: ERROR:  invalid option "two_phase_commit"
+HINT:  Valid options in this context are: user, password, jwt_token
+CREATE SERVER tc037_on FOREIGN DATA WRAPPER db2_fdw OPTIONS (dbserver 'SAMPLE', two_phase_commit 'on');
+CREATE SERVER
+CREATE USER MAPPING FOR PUBLIC SERVER tc037_on OPTIONS (user 'db2app', password 's2+5=%-AT1X08Qb2Ix');
+CREATE USER MAPPING
+SELECT srvname, srvoptions FROM pg_foreign_server WHERE srvname = 'tc037_on';
+ srvname  |              srvoptions               
+----------+---------------------------------------
+ tc037_on | {dbserver=SAMPLE,two_phase_commit=on}
+(1 row)
+
+ALTER SERVER tc037_on OPTIONS (SET two_phase_commit 'yes');
+ALTER SERVER
+ALTER SERVER tc037_on OPTIONS (SET two_phase_commit 'true');
+ALTER SERVER
+CREATE SCHEMA tc037;
+CREATE SCHEMA
+IMPORT FOREIGN SCHEMA "DB2INST1" LIMIT TO (ORG) FROM SERVER tc037_on INTO tc037;
+IMPORT FOREIGN SCHEMA
+-- the coordinator sees the option when a remote transaction begins
+CREATE EXTENSION db2_fdw_xa;
+CREATE EXTENSION
+SELECT db2_fdw_xa_reset_stats();
+ db2_fdw_xa_reset_stats 
+------------------------
+ 
+(1 row)
+
+SELECT count(*) FROM tc037.org;
+ count 
+-------
+     8
+(1 row)
+
+SELECT begin_calls, two_phase_begins FROM db2_fdw_xa_stats();
+ begin_calls | two_phase_begins 
+-------------+------------------
+           1 |                1
+(1 row)
+
+SELECT db2_fdw_xa_reset_stats();
+ db2_fdw_xa_reset_stats 
+------------------------
+ 
+(1 row)
+
+SELECT count(*) FROM sample.org;
+ count 
+-------
+     8
+(1 row)
+
+SELECT begin_calls, two_phase_begins FROM db2_fdw_xa_stats();
+ begin_calls | two_phase_begins 
+-------------+------------------
+           1 |                0
+(1 row)
+
+-- one transaction may use both servers' tables only if they agree
+BEGIN;
+BEGIN
+SELECT count(*) FROM sample.org;
+ count 
+-------
+     8
+(1 row)
+
+SELECT count(*) FROM tc037.org;
+psql:test/sql/tc037.sql:43: ERROR:  foreign servers sharing a DB2 connection disagree on two_phase_commit
+DETAIL:  connection to dbserver "SAMPLE" began this transaction with two_phase_commit off, now used with on; set the option to the same value on every foreign server with this dbserver and user
+ROLLBACK;
+ROLLBACK
+BEGIN;
+BEGIN
+SELECT count(*) FROM tc037.org;
+ count 
+-------
+     8
+(1 row)
+
+SELECT count(*) FROM sample.org;
+psql:test/sql/tc037.sql:47: ERROR:  foreign servers sharing a DB2 connection disagree on two_phase_commit
+DETAIL:  connection to dbserver "SAMPLE" began this transaction with two_phase_commit on, now used with off; set the option to the same value on every foreign server with this dbserver and user
+ROLLBACK;
+ROLLBACK
+-- each server on its own, in separate transactions, is fine
+SELECT count(*) FROM sample.org;
+ count 
+-------
+     8
+(1 row)
+
+SELECT count(*) FROM tc037.org;
+ count 
+-------
+     8
+(1 row)
+
+-- once they agree, they can share the transaction
+ALTER SERVER tc037_on OPTIONS (SET two_phase_commit 'off');
+ALTER SERVER
+SELECT db2_fdw_xa_reset_stats();
+ db2_fdw_xa_reset_stats 
+------------------------
+ 
+(1 row)
+
+BEGIN;
+BEGIN
+SELECT count(*) FROM sample.org;
+ count 
+-------
+     8
+(1 row)
+
+SELECT count(*) FROM tc037.org;
+ count 
+-------
+     8
+(1 row)
+
+COMMIT;
+COMMIT
+SELECT begin_calls, two_phase_begins FROM db2_fdw_xa_stats();
+ begin_calls | two_phase_begins 
+-------------+------------------
+           1 |                0
+(1 row)
+
+-- cleanup
+DROP EXTENSION db2_fdw_xa;
+DROP EXTENSION
+DROP SCHEMA tc037 CASCADE;
+psql:test/sql/tc037.sql:65: NOTICE:  drop cascades to foreign table tc037.org
+DROP SCHEMA
+DROP USER MAPPING FOR PUBLIC SERVER tc037_on;
+DROP USER MAPPING
+DROP SERVER tc037_on;
+DROP SERVER
+\c
+You are now connected to database "regtest" as user "postgres".
+set log_min_messages=debug5;
+SET
+--
+-- END of TC037
 --
 -- running tc038.sql
 \i ./test/sql/tc038.sql
