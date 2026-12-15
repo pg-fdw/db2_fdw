@@ -177,12 +177,67 @@ or load-order dependency between them.
   Phase 0 rather than naming things DB2-specifically and having to redo it
   later.
 
+### Repository layout
+
+**Decision: `db2_fdw_xa` lives in this repository, in its own subdirectory
+(`db2_fdw_xa/`), not in a separate repo.**
+
+```
+db2_fdw/
+├── Makefile, db2_fdw.control, source/, sql/, test/   (db2_fdw, unchanged)
+├── include/
+│   └── DB2FdwXaAbi.h        (the rendezvous ABI header: single owner)
+└── db2_fdw_xa/
+    ├── Makefile             (own PGXS build, -I../include, -ldb2)
+    ├── db2_fdw_xa.control
+    ├── source/              (xaCoordinator.c, db2Xa*.c, xactLog.c, xactRecovery.c)
+    ├── sql/                 (db2_fdw_xa--<version>.sql and upgrade scripts)
+    └── test/
+```
+
+Why one repo:
+
+- **One owner for the ABI header.** The versioning policy (see "Rendezvous
+  struct versioning policy" under Open Questions) only works if both
+  binaries compile against a byte-identical `DB2FdwXaAbi` header. In one
+  repo, `db2_fdw_xa` includes `../include` directly. A second repo would
+  need a submodule, a vendored copy (which can drift), or an installed
+  `-devel` header package to achieve the same.
+- **Interface changes span both sides.** The `wrote` flag, the rendezvous
+  lookup in `transactionCallback`, and any ABI change touch db2_fdw and
+  `db2_fdw_xa` together. Here that is one commit and one review.
+- **Tests need both.** Every phase needs runs with the companion absent and
+  installed. One checkout covers that with the existing `build` → `deploy`
+  → `test` procedure, the PG 14–19 dev clusters, and the same DB2 client.
+- **Same build environment.** Both are PGXS extensions linking `-ldb2` from
+  the same `$DB2_HOME`.
+
+What stays separate despite the shared repo:
+
+- **Build:** PGXS builds one extension per Makefile, so `db2_fdw_xa` has its
+  own. The top-level Makefile stays as it is: a plain `make` builds only
+  db2_fdw, in line with the zero-footprint goal. An opt-in convenience
+  target may also build the subdirectory.
+- **Packaging:** a separate `db2_fdw_xa` RPM, built from the same repo, so
+  operators install it only when they want cross-connection atomicity.
+- **Versioning:** each extension has its own `default_version`.
+  Compatibility between them is governed by the ABI magic/major/size checks,
+  not by the repository layout.
+
+**When to revisit:** if the coordinator becomes FDW-neutral and another FDW
+(e.g. a patched oracle_fdw, see "Cross-FDW coordination" below) starts
+calling into it, it becomes shared infrastructure rather than part of
+db2_fdw and should move to its own repository with the ABI header. Keeping
+the handoff struct generic from Phase 0 makes that move mostly mechanical
+(`git subtree split --prefix=db2_fdw_xa` preserves its history).
+
 ## Architecture
 
 ### New components
 
 Items 1–4 below live in the separate `db2_fdw_xa` extension's own source tree
-(its own `Makefile`/control file/PGXS build), not in db2_fdw's. db2_fdw's
+(the `db2_fdw_xa/` subdirectory, with its own `Makefile`/control file/PGXS
+build; see "Repository layout" above), not in db2_fdw's. db2_fdw's
 only change is the one `find_rendezvous_variable` lookup described under
 "Packaging" above, added to the existing `transactionCallback` in
 `source/db2Callbacks.c`.
@@ -361,9 +416,11 @@ COMMIT
 ## Rollout phases
 
 1. **Phase 0 — groundwork, no behavior change.** Scaffold the `db2_fdw_xa`
-   extension itself (its own `Makefile`/control file, `CREATE EXTENSION
-   db2_fdw_xa;`) and add the `find_rendezvous_variable` lookup plus the
-   version-tagged handoff struct to db2_fdw's `transactionCallback`, but with
+   extension itself in the `db2_fdw_xa/` subdirectory (its own
+   `Makefile`/control file, `CREATE EXTENSION db2_fdw_xa;`), plus the shared
+   ABI header in db2_fdw's `include/`, and add the `find_rendezvous_variable`
+   lookup plus the version-tagged handoff struct to db2_fdw's
+   `transactionCallback`, but with
    `db2_fdw_xa`'s coordinator implementing nothing yet beyond the ≤1-
    connection passthrough to `db2EndTransaction()`. Add a regression test
    (`tcNNN`) with two user mappings against the same DB2 server to exercise
