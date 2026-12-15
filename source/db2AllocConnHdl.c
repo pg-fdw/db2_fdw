@@ -103,8 +103,12 @@ DB2ConnEntry* db2AllocConnHdl(DB2EnvEntry* envp,const char* srvname, char* user,
     }
 
     if (rc == SQL_SUCCESS) {
-      /* add session handle to cache */
-      envp->connlist = connp = insertconnEntry (envp->connlist, srvname, user, password, jwt_token, hdbc);
+      /* add session handle to cache: insertconnEntry appends at the tail and
+       * returns the new entry, so connlist must keep pointing at the head,
+       * otherwise every older connection becomes unreachable */
+      connp = insertconnEntry (envp->connlist, srvname, user, password, jwt_token, hdbc);
+      if (envp->connlist == NULL)
+        envp->connlist = connp;
 
       /* set Autocommit off */
       rc = SQLSetConnectAttr(hdbc, SQL_ATTR_AUTOCOMMIT, (SQLPOINTER)SQL_AUTOCOMMIT_OFF, SQL_IS_UINTEGER);

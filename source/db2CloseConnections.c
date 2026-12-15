@@ -35,8 +35,9 @@ void db2CloseConnections (void) {
 
 /* db2FreeConnHdl */
 static void db2FreeConnHdl(DB2EnvEntry* envp, DB2ConnEntry* connp){
-  SQLRETURN  rc     = 0;
-  int        result = 0;
+  SQLRETURN     rc     = 0;
+  int           result = 0;
+  DB2ConnEntry* next   = NULL;
 
   db2Entry2();
   db2Debug3("envp : %x, ->henv: %d, ->connlist: %x",envp,envp->henv,envp->connlist);
@@ -65,10 +66,12 @@ static void db2FreeConnHdl(DB2EnvEntry* envp, DB2ConnEntry* connp){
   /* unregister callback for rolled back transactions */
   db2UnregisterCallback (connp);
 
-  /* remove the session handle from the cache */
+  /* remove the session handle from the cache; if it was the head, the next
+   * entry (if any) becomes the new head, so the rest of the list stays reachable */
+  next   = connp->right;
   result = deleteconnEntry(envp->connlist, connp);
   if (result && envp->connlist == connp) {
-    envp->connlist = NULL;
+    envp->connlist = next;
     db2Debug4("envp->connlist: %x",envp->connlist);
   }
 
@@ -108,7 +111,8 @@ int deleteconnEntry(DB2ConnEntry* start, DB2ConnEntry* node) {
       break;
     }
   }
-  if (db2IsLogEnabled(DB2DEBUG3)) {
+  /* "start" itself may just have been freed: then the list is not reachable from it */
+  if (db2IsLogEnabled(DB2DEBUG3) && !(result && start == node)) {
     for (step = start; step != NULL; step = step->right) {
       db2Debug3("start:%x, step:%x, step->left: %x, step->right:%x",start,step,step->left,step->right);
     }
