@@ -638,8 +638,27 @@ try to work around them.
      with the Phase 0 build in both mixes (1.1 db2_fdw + 1.0 companion: only
      `pre_commit` called; 1.0 db2_fdw + 1.1 companion: only `pre_commit`
      used), in addition to `tc036` on PG 19 and 18 down to 14.
-   - **Next:** the `two_phase_commit` server option and the begin-of-transaction
-     hook (`xa_start`), then the XA branch wrapper and the per-database guard.
+   - **`two_phase_commit` server option (done).** Boolean foreign server
+     option, default `off`, validated like `readonly` (only allowed on the
+     server). It travels with the planner/executor state (including the
+     serialized scan plan and join/modify copies) into `db2GetSession()`.
+     When db2_fdw begins a remote transaction on a connection, it records the
+     value on the `DB2ConnEntry` and calls the new ABI 1.1 hook
+     `begin_transaction(branch, two_phase_commit)`, where the coordinator will
+     `xa_start`. (Appended to ABI 1.1 rather than bumping to 1.2: 1.1 had not
+     been pushed or released.) Foreign servers with the same `dbserver` and
+     user share one cached connection; if one local transaction uses it
+     through servers that disagree on the option, db2_fdw raises an ERROR.
+     That is the db2_fdw half of the per-database consistency rule (prototype
+     consequence 4); databases reached through *different* connections are
+     for the coordinator to check, since only it maps connections to
+     databases. Covered by `tc037`. Without the coordinator the option has
+     no effect yet: the ≥2-writers guard that gives it meaning comes next.
+     The option is deliberately not in the README yet, since it does nothing
+     on its own until the guard and the XA path exist.
+   - **Next:** the per-connection `wrote` flag and the ≥2-writers guard, then
+     the XA branch wrapper (`xa_open` in `before_connect`, `xa_start` in
+     `begin_transaction`, `xa_end` + one-phase `xa_commit` when `HANDLED`).
 3. **Phase 2 — real 2PC for the ≥2-connection case (in `db2_fdw_xa`)**, using
    the prepare/commit log. Needs a soak-test procedure that kills DB2
    connectivity to one server between prepare and commit (hard to script

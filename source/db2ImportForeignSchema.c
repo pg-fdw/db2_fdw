@@ -7,7 +7,7 @@
 #include "db2_fdw.h"
 
 /** external prototypes */
-extern DB2Session*    db2GetSession             (const char* connectstring, char* user, char* password, char* jwt_token, int curlevel);
+extern DB2Session*    db2GetSession             (const char* connectstring, char* user, char* password, char* jwt_token, int two_phase_commit, int curlevel);
 extern short          c2dbType                  (short fcType);
 extern char**         getForeignSchemaList      (DB2Session* session, char* schema);
 extern char**         getForeignTableList       (DB2Session* session, char* schema, char* importtype);
@@ -30,6 +30,7 @@ List* db2ImportForeignSchema (ImportForeignSchemaStmt* stmt, Oid serverOid) {
   char*               user       = NULL;
   char*               password   = NULL;
   char*               jwt_token  = NULL;
+  int                 two_phase_commit = 0;
   char*               dbserver   = NULL;
   List*               options    = NULL;
   ListCell*           cell       = NULL;
@@ -52,6 +53,8 @@ List* db2ImportForeignSchema (ImportForeignSchemaStmt* stmt, Oid serverOid) {
     user      = (strcmp (def->defname, OPT_USER)      == 0) ? STRVAL(def->arg) : user;
     password  = (strcmp (def->defname, OPT_PASSWORD)  == 0) ? STRVAL(def->arg) : password;
     jwt_token = (strcmp (def->defname, OPT_JWT_TOKEN) == 0) ? STRVAL(def->arg) : jwt_token;
+    if (strcmp (def->defname, OPT_TWO_PHASE_COMMIT) == 0)
+      two_phase_commit = optionIsTrue (STRVAL(def->arg));
   }
 
   /* process the options of the IMPORT FOREIGN SCHEMA command */
@@ -91,7 +94,7 @@ List* db2ImportForeignSchema (ImportForeignSchemaStmt* stmt, Oid serverOid) {
   }
 
   /* connect to DB2 database */
-  session = db2GetSession (dbserver, user, password, jwt_token, 1);
+  session = db2GetSession (dbserver, user, password, jwt_token, two_phase_commit, 1);
 
   db2Debug2("stmt->list_type    : %d", stmt->list_type);
   db2Debug2("stmt->local_schema : %s", stmt->local_schema);

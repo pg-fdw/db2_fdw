@@ -11,7 +11,7 @@
 
 /** external prototypes */
 extern bool         optionIsTrue  (const char* value);
-extern DB2Session*  db2GetSession (const char* connectstring, char* user, char* password, char* jwt_token, int curlevel);
+extern DB2Session*  db2GetSession (const char* connectstring, char* user, char* password, char* jwt_token, int two_phase_commit, int curlevel);
 extern DB2Table*    db2Describe   (DB2Session* session, char* schema, char* table, char* pgname, char* noencerr, char* batchsz);
 extern char*        db2CopyText   (const char* string, int size, int quote);
 extern char*        c2name        (short fcType);
@@ -53,6 +53,8 @@ DB2FdwState* db2GetFdwState (Oid foreigntableid, double* sample_percent, bool de
     fdwState->user      = (strcmp (def->defname, OPT_USER)              == 0) ? STRVAL(def->arg) : fdwState->user;
     fdwState->password  = (strcmp (def->defname, OPT_PASSWORD)          == 0) ? STRVAL(def->arg) : fdwState->password;
     fdwState->jwt_token = (strcmp (def->defname, OPT_JWT_TOKEN)         == 0) ? STRVAL(def->arg) : fdwState->jwt_token;
+    if (strcmp (def->defname, OPT_TWO_PHASE_COMMIT) == 0)
+      fdwState->two_phase_commit = optionIsTrue (STRVAL(def->arg));
     schema              = (strcmp (def->defname, OPT_SCHEMA)            == 0) ? STRVAL(def->arg) : schema;
     table               = (strcmp (def->defname, OPT_TABLE)             == 0) ? STRVAL(def->arg) : table;
     sample              = (strcmp (def->defname, OPT_SAMPLE)            == 0) ? STRVAL(def->arg) : sample;
@@ -84,7 +86,7 @@ DB2FdwState* db2GetFdwState (Oid foreigntableid, double* sample_percent, bool de
     fdwState->db2Table = describeForeignTable(foreigntableid, schema, table, pgtablename, noencerr, batchsz);
     if (fdwState->db2Table == NULL) {
       /* connect to DB2 database */
-      fdwState->session = db2GetSession (fdwState->dbserver, fdwState->user, fdwState->password, fdwState->jwt_token, GetCurrentTransactionNestLevel () );
+      fdwState->session = db2GetSession (fdwState->dbserver, fdwState->user, fdwState->password, fdwState->jwt_token, fdwState->two_phase_commit, GetCurrentTransactionNestLevel () );
       /* get remote table description */
       fdwState->db2Table = db2Describe (fdwState->session, schema, table, pgtablename, noencerr, batchsz);
       /* add PostgreSQL data to table description */
@@ -125,6 +127,8 @@ DB2FdwDirectModifyState* db2GetFdwDirectModifyState (Oid foreigntableid, double*
     fdwState->user      = (strcmp (def->defname, OPT_USER)              == 0) ? STRVAL(def->arg) : fdwState->user;
     fdwState->password  = (strcmp (def->defname, OPT_PASSWORD)          == 0) ? STRVAL(def->arg) : fdwState->password;
     fdwState->jwt_token = (strcmp (def->defname, OPT_JWT_TOKEN)         == 0) ? STRVAL(def->arg) : fdwState->jwt_token;
+    if (strcmp (def->defname, OPT_TWO_PHASE_COMMIT) == 0)
+      fdwState->two_phase_commit = optionIsTrue (STRVAL(def->arg));
     schema              = (strcmp (def->defname, OPT_SCHEMA)            == 0) ? STRVAL(def->arg) : schema;
     table               = (strcmp (def->defname, OPT_TABLE)             == 0) ? STRVAL(def->arg) : table;
     sample              = (strcmp (def->defname, OPT_SAMPLE)            == 0) ? STRVAL(def->arg) : sample;
@@ -155,7 +159,7 @@ DB2FdwDirectModifyState* db2GetFdwDirectModifyState (Oid foreigntableid, double*
   if (describe) {
     fdwState->db2Table = describeForeignTable(foreigntableid, schema, table, pgtablename, noencerr, batchsz);
   }
-  fdwState->session  = db2GetSession (fdwState->dbserver, fdwState->user, fdwState->password, fdwState->jwt_token, GetCurrentTransactionNestLevel () );
+  fdwState->session  = db2GetSession (fdwState->dbserver, fdwState->user, fdwState->password, fdwState->jwt_token, fdwState->two_phase_commit, GetCurrentTransactionNestLevel () );
 
   db2Exit1();
   return fdwState;

@@ -183,6 +183,7 @@ static DB2ConnEntry* insertconnEntry(DB2ConnEntry* start, const char* srvname, c
   new->handlelist = NULL;
   new->hdbc       = hdbc;
   new->xact_level = 0;
+  new->two_phase_commit = 0;
   db2Exit2(": %x",new);
   return new;
 }

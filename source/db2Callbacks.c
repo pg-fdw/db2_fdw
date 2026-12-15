@@ -22,6 +22,7 @@ void subtransactionCallback(SubXactEvent event, SubTransactionId mySubid, SubTra
 void db2XaBeforeConnect    (const char* dbserver, const char* user, const char* password, const char* jwt_token);
 void db2XaConnected        (void* conn, const char* dbserver, const char* user);
 void db2XaDisconnected     (void* conn);
+void db2XaBegin            (void* conn, int two_phase_commit);
 static const DB2FdwXaAbi* db2XaCoordinator (void);
 static void db2PreCommit   (void* arg, int is_parallel);
 static void db2Abort       (void* arg, int is_parallel);
@@ -125,6 +126,17 @@ void db2XaConnected (void* conn, const char* dbserver, const char* user) {
 
   if (xa != NULL && DB2_FDW_XA_HAS (xa, connected))
     xa->connected (conn, dbserver, user);
+}
+
+/* db2XaBegin
+ * Called when db2_fdw begins a remote transaction on a connection, so a
+ * coordinator offering begin_transaction can start its XA branch (xa_start).
+ */
+void db2XaBegin (void* conn, int two_phase_commit) {
+  const DB2FdwXaAbi* xa = db2XaCoordinator ();
+
+  if (xa != NULL && DB2_FDW_XA_HAS (xa, begin_transaction))
+    xa->begin_transaction (conn, two_phase_commit);
 }
 
 /* db2XaDisconnected

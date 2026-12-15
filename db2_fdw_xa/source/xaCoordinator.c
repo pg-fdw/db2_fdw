@@ -33,6 +33,7 @@ static void xaBeforeConnect (const char* dbserver, const char* user, const char*
 static void xaConnected     (void* branch, const char* dbserver, const char* user);
 static void xaDisconnected  (void* branch);
 static int  xaAbortBranch   (void* branch, int is_parallel);
+static void xaBeginTransaction (void* branch, int two_phase_commit);
 
 /* per-backend counters, see db2_fdw_xa_stats() */
 static uint64 preCommitCalls     = 0;
@@ -41,6 +42,8 @@ static uint64 passthroughs       = 0;
 static uint64 beforeConnectCalls = 0;
 static uint64 connectedCalls     = 0;
 static uint64 disconnectedCalls  = 0;
+static uint64 beginCalls         = 0;
+static uint64 twoPhaseBegins     = 0;
 
 /* the struct published to db2_fdw, layout owned by DB2FdwXaAbi.h */
 static DB2FdwXaAbi coordinator = {
@@ -54,6 +57,7 @@ static DB2FdwXaAbi coordinator = {
   .connected        = xaConnected,
   .disconnected     = xaDisconnected,
   .abort_branch     = xaAbortBranch,
+  .begin_transaction = xaBeginTransaction,
 };
 
 /* _PG_init
@@ -87,6 +91,16 @@ static int xaAbortBranch (void* branch, int is_parallel) {
   return DB2_FDW_XA_PASSTHROUGH;
 }
 
+/* xaBeginTransaction
+ * Called when db2_fdw begins a remote transaction on a connection. Will
+ * xa_start a branch when two_phase_commit is on.
+ */
+static void xaBeginTransaction (void* branch, int two_phase_commit) {
+  beginCalls++;
+  if (two_phase_commit)
+    twoPhaseBegins++;
+}
+
 /* xaBeforeConnect
  * Called before db2_fdw opens a new DB2 connection. Will xa_open the database.
  */
@@ -110,12 +124,13 @@ static void xaDisconnected (void* branch) {
 
 /* db2_fdw_xa_stats
  * Returns the per-backend counters as (pre_commit_calls, abort_calls,
- * passthroughs, before_connect_calls, connected_calls, disconnected_calls).
+ * passthroughs, before_connect_calls, connected_calls, disconnected_calls,
+ * begin_calls, two_phase_begins).
  */
 Datum db2_fdw_xa_stats (PG_FUNCTION_ARGS) {
   TupleDesc tupdesc;
-  Datum     values[6];
-  bool      nulls[6] = { false, false, false, false, false, false };
+  Datum     values[8];
+  bool      nulls[8] = { false, false, false, false, false, false, false, false };
 
   if (get_call_result_type (fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
     ereport (ERROR, (errcode (ERRCODE_FEATURE_NOT_SUPPORTED), errmsg ("function returning record called in context that cannot accept type record")));
@@ -126,6 +141,8 @@ Datum db2_fdw_xa_stats (PG_FUNCTION_ARGS) {
   values[3] = Int64GetDatum ((int64) beforeConnectCalls);
   values[4] = Int64GetDatum ((int64) connectedCalls);
   values[5] = Int64GetDatum ((int64) disconnectedCalls);
+  values[6] = Int64GetDatum ((int64) beginCalls);
+  values[7] = Int64GetDatum ((int64) twoPhaseBegins);
   PG_RETURN_DATUM (HeapTupleGetDatum (heap_form_tuple (tupdesc, values, nulls)));
 }
 
@@ -139,5 +156,7 @@ Datum db2_fdw_xa_reset_stats (PG_FUNCTION_ARGS) {
   beforeConnectCalls = 0;
   connectedCalls     = 0;
   disconnectedCalls  = 0;
+  beginCalls         = 0;
+  twoPhaseBegins     = 0;
   PG_RETURN_VOID ();
 }

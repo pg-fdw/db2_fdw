@@ -7,7 +7,9 @@ CREATE FUNCTION db2_fdw_xa_stats(
     OUT passthroughs         bigint,
     OUT before_connect_calls bigint,
     OUT connected_calls      bigint,
-    OUT disconnected_calls   bigint)
+    OUT disconnected_calls   bigint,
+    OUT begin_calls          bigint,
+    OUT two_phase_begins     bigint)
 RETURNS record
 AS 'MODULE_PATHNAME'
 LANGUAGE C STRICT VOLATILE;

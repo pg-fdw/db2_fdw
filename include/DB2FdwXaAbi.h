@@ -107,6 +107,17 @@ typedef struct DB2FdwXaAbi {
    * Runs during abort: must not ereport(ERROR), report problems as WARNING. */
   int         (*abort_branch)(void* branch, int is_parallel);
 
+  /* Called by db2_fdw when it begins a remote transaction on a connection,
+   * before the first SQL statement of the local transaction runs on it.
+   *   two_phase_commit  the server option two_phase_commit (0/1) of the
+   *                     foreign server being used. All servers that use the
+   *                     same connection within one local transaction must
+   *                     agree, db2_fdw raises an ERROR otherwise.
+   * The provider starts its XA branch here (xa_start) if it enrolls the
+   * connection. May ereport(ERROR); the remote transaction then counts as
+   * not begun, so neither pre_commit nor abort_branch is called for it. */
+  void        (*begin_transaction)(void* branch, int two_phase_commit);
+
   /* later minor versions append new fields here, never earlier */
 } DB2FdwXaAbi;
 

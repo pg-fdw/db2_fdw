@@ -247,6 +247,7 @@ static bool foreign_join_ok (PlannerInfo * root, RelOptInfo * joinrel, JoinType 
   fdwState->user     = fdwState_o->user;
   fdwState->password = fdwState_o->password;
   fdwState->jwt_token = fdwState_o->jwt_token;
+  fdwState->two_phase_commit = fdwState_o->two_phase_commit;
 
   /* construct db2Table for the result of join */
   db2Table_o = fdwState_o->db2Table;
