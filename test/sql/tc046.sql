@@ -37,7 +37,7 @@ CREATE FOREIGN TABLE tc046.org_off (deptnumb smallint OPTIONS (key 'true'), loca
   SERVER tc046_off OPTIONS (schema 'DB2INST1', table 'ORG');
 ALTER FOREIGN TABLE tc046.org ALTER COLUMN deptnumb OPTIONS (ADD key 'true');
 ALTER FOREIGN TABLE tc046.dataxml ALTER COLUMN xmlid OPTIONS (ADD key 'true');
--- original value as an SQL literal (a subquery in SET fails, KNOWN_BUGS.md KB-003)
+-- original value as an SQL literal, restored at the end
 SELECT coalesce(trycount::text, 'NULL') AS orig_trycount FROM tc046.dataxml WHERE xmlid = 900001 \gset
 SELECT location FROM tc046.org_off WHERE deptnumb = 10;
 

@@ -12,12 +12,41 @@ extern char         db2Message[ERRBUFSIZE];/* contains DB2 error messages, set b
 extern SQLRETURN    db2CheckErr          (SQLRETURN status, SQLHANDLE handle, SQLSMALLINT handleType, int line, char* file);
 extern char*        c2name               (short fcType);
 
+/* PostgreSQL type OIDs of the numbers handled below (files on the DB2 CLI
+ * side do not include the PostgreSQL catalog headers) */
+#define PG_INT8OID      20
+#define PG_INT2OID      21
+#define PG_INT4OID      23
+#define PG_OIDOID       26
+#define PG_FLOAT4OID   700
+#define PG_FLOAT8OID   701
+#define PG_NUMERICOID 1700
+
 /** internal prototypes */
 void db2BindParameter (DB2Session* session, ParamDesc* param, SQLLEN* indicator, int param_count, int col_num);
 
 void db2BindParameter (DB2Session* session, ParamDesc* param, SQLLEN* indicator, int param_count, int col_num) {
   SQLRETURN   rc           = 0;
+  db2BindType bindType     = param->bindType;
+  SQLSMALLINT colType      = param->colType;
+  SQLULEN     colSize      = param->colSize;
+
   db2Entry1();
+  /* A query parameter (WHERE, SET of a pushed-down UPDATE) has no DB2 column
+   * to take the type from (colType 0): derive it from the PostgreSQL type;
+   * other non-string types are sent as strings, which DB2 converts. */
+  if (bindType == BIND_NUMBER && colType == 0) {
+    switch (param->type) {
+      case PG_INT2OID:    colType = SQL_SMALLINT; break;
+      case PG_INT4OID:    colType = SQL_INTEGER;  break;
+      case PG_INT8OID:
+      case PG_OIDOID:     colType = SQL_BIGINT;   break;
+      case PG_FLOAT4OID:
+      case PG_FLOAT8OID:  colType = SQL_DOUBLE;   break;
+      case PG_NUMERICOID: colType = SQL_DECFLOAT; colSize = 34; break;
+      default:            bindType = BIND_STRING; break;
+    }
+  }
   db2Debug2("param_count     : %d",param_count);
   db2Debug2("col_num         : %d",col_num);
   db2Debug2("param->value    : %s",param->value);
@@ -26,13 +55,13 @@ void db2BindParameter (DB2Session* session, ParamDesc* param, SQLLEN* indicator,
   if (param->colnum >= 0) {
     db2Debug2("colName         : %s",param->colName);
   }
-  switch (param->bindType) {
+  switch (bindType) {
       case BIND_NUMBER: {
         db2Debug3("param->bindType: BIND_NUMBER");
         *indicator = (SQLLEN) ((param->value == NULL) ? SQL_NULL_DATA : 0);
         db2Debug2("param_ind       : %d",*indicator);
-        db2Debug2("colType         : %d - %s",param->colType,c2name(param->colType));
-        switch (param->colType) {
+        db2Debug2("colType         : %d - %s",colType,c2name(colType));
+        switch (colType) {
           case SQL_BIGINT:{
             char*      end     = NULL;
             SQLBIGINT* sqlbint = NULL;
@@ -45,7 +74,7 @@ void db2BindParameter (DB2Session* session, ParamDesc* param, SQLLEN* indicator,
                                  , col_num
                                  , SQL_PARAM_INPUT
                                  , SQL_C_SBIGINT
-                                 , param->colType
+                                 , colType
                                  , 0
                                  , 0
                                  , sqlbint
@@ -66,7 +95,7 @@ void db2BindParameter (DB2Session* session, ParamDesc* param, SQLLEN* indicator,
                                  , col_num
                                  , SQL_PARAM_INPUT
                                  , SQL_C_SSHORT
-                                 , param->colType
+                                 , colType
                                  , 0
                                  , 0
                                  , sqlsint
@@ -87,7 +116,7 @@ void db2BindParameter (DB2Session* session, ParamDesc* param, SQLLEN* indicator,
                                  , col_num
                                  , SQL_PARAM_INPUT
                                  , SQL_C_SLONG
-                                 , param->colType
+                                 , colType
                                  , 0
                                  , 0
                                  , sqlint
@@ -114,8 +143,8 @@ void db2BindParameter (DB2Session* session, ParamDesc* param, SQLLEN* indicator,
                                  , col_num
                                  , SQL_PARAM_INPUT
                                  , SQL_C_CHAR
-                                 , param->colType
-                                 , param->colSize
+                                 , colType
+                                 , colSize
                                  , 0
                                  , (SQLPOINTER) param->value
                                  , 0
@@ -124,7 +153,7 @@ void db2BindParameter (DB2Session* session, ParamDesc* param, SQLLEN* indicator,
           }
           break;
           default: {
-            snprintf(db2Message, ERRBUFSIZE, "unsupported sql number type: %d - %s" , param->colType, c2name(param->colType)); 
+            snprintf(db2Message, ERRBUFSIZE, "unsupported sql number type: %d - %s" , colType, c2name(colType)); 
             db2Error_d(FDW_UNABLE_TO_CREATE_EXECUTION, "error executing isrt query: unable to bind parameter", db2Message);
           }
           break;

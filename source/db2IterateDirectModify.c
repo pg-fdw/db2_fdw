@@ -12,6 +12,7 @@ extern void         db2PrepareQuery           (DB2Session* session, const char *
 extern int          db2ExecuteQuery           (DB2Session* session, ParamDesc* paramList);
 extern int          db2FetchNext              (DB2Session* session, DB2ResultColumn* resultList);
 extern void         db2CloseStatement         (DB2Session* session);
+extern char*        db2SetQueryParams         (ParamDesc* paramList, ExprContext* econtext);
 
 /** local prototypes */
        TupleTableSlot* db2IterateDirectModify(ForeignScanState *node);
@@ -24,16 +25,13 @@ TupleTableSlot* db2IterateDirectModify(ForeignScanState *node) {
   EState*                   estate      = node->ss.ps.state;
   TupleTableSlot*           slot        = node->ss.ss_ScanTupleSlot;
 //  ResultRelInfo*            rtinfo      = node->resultRelInfo;
-  int                       have_result = 0;
   MemoryContext             oldcontext;
+  char*                     paramInfo;
 
-  // nachfolgende Werte in ParamDesc Liste zusammenfassen
-//  int             numParams     = dmstate->numParams;
-//  const char**    values        = dmstate->param_values;
-//  FmgrInfo*       param_flinfo  = dmstate->param_flinfo;
-//  List*           param_exps    = dmstate->param_exprs;
-  
   db2Entry1();
+  /* the current values of the parameters (subquery results, $n of a generic plan) */
+  paramInfo = db2SetQueryParams (dmstate->paramList, node->ss.ps.ps_ExprContext);
+  db2Debug2("execute direct modify '%s'", paramInfo);
   // We should have a valid session.
   // It was created during db2GetFdwDirectModifyState during db2BeginDirectModify
   MemoryContextReset (dmstate->temp_cxt);
@@ -42,7 +40,7 @@ TupleTableSlot* db2IterateDirectModify(ForeignScanState *node) {
   /* the pushed-down UPDATE/DELETE modifies data: count this connection as written */
   db2MarkWrite (dmstate->session);
   dmstate->num_tuples = db2ExecuteQuery (dmstate->session, dmstate->paramList);
-  db2Debug2(" %d rows affected by this query", have_result);
+  db2Debug2(" %d rows affected by this query", dmstate->num_tuples);
   MemoryContextSwitchTo (oldcontext);
 
   slot = ExecClearTuple (slot);
