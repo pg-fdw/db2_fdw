@@ -12,6 +12,7 @@ extern SQLRETURN db2CheckErr          (SQLRETURN status, SQLHANDLE handle, SQLSM
 extern int       guessDb2ClientCodepage(void);
 extern void      db2XaBeforeConnect   (const char* dbserver, const char* user, const char* password, const char* jwt_token);
 extern void      db2XaConnected       (void* conn, const char* dbserver, const char* user);
+extern int       db2XaEnrolsConnections(void);
 
 /** local prototypes */
        DB2ConnEntry*    db2AllocConnHdl      (DB2EnvEntry* envp,const char* srvname, char* user, char* password, char* jwt_token);
@@ -33,6 +34,8 @@ DB2ConnEntry* db2AllocConnHdl(DB2EnvEntry* envp,const char* srvname, char* user,
     int connStrLen;
     SQLCHAR outConnStr[1024];
     SQLSMALLINT outConnStrLen;
+    int db2Codepage;
+    int xaEnrolled;
 
     /* let the db2_fdw_xa coordinator, if loaded, xa_open the database first:
      * DB2 only enrolls connections opened after that (may raise an ERROR) */
@@ -51,9 +54,13 @@ DB2ConnEntry* db2AllocConnHdl(DB2EnvEntry* envp,const char* srvname, char* user,
      * to exactly what PostgreSQL expects instead of an ambient default
      * codepage picked up from the OS or db2cli.ini. Must be set before
      * connecting: it has no effect once the connection is established. */
+    /* Under XA (db2_fdw_xa loaded) DB2 refuses the connection if the
+     * attribute is set (CLI0208E): the codepage then comes from the
+     * environment (locale or DB2CODEPAGE) and is verified after connecting. */
+    xaEnrolled  = db2XaEnrolsConnections ();
+    db2Codepage = guessDb2ClientCodepage ();
     {
-      int db2Codepage = guessDb2ClientCodepage();
-      if (db2Codepage > 0) {
+      if (db2Codepage > 0 && !xaEnrolled) {
         rc = SQLSetConnectAttr(hdbc, SQL_ATTR_CLIENT_CODEPAGE, (SQLPOINTER)(intptr_t) db2Codepage, SQL_IS_UINTEGER);
         rc = db2CheckErr(rc, hdbc, SQL_HANDLE_DBC, __LINE__, __FILE__);
         if (rc != SQL_SUCCESS) {
@@ -110,6 +117,18 @@ DB2ConnEntry* db2AllocConnHdl(DB2EnvEntry* envp,const char* srvname, char* user,
         db2Error_df (FDW_UNABLE_TO_ESTABLISH_CONNECTION, "cannot authenticate"," connection password: %s ,%s"        , password ? "***" : "NULL", db2Message);
         db2Error_df (FDW_UNABLE_TO_ESTABLISH_CONNECTION, "cannot authenticate"," connection connectstring: %s ,%s"   , srvname , db2Message);
         db2Error_df (FDW_UNABLE_TO_ESTABLISH_CONNECTION, "cannot authenticate"," connection to foreign DB2 server,%s"          , db2Message);
+      }
+    }
+
+    if (rc == SQL_SUCCESS && xaEnrolled && db2Codepage > 0) {
+      SQLUINTEGER cp = 0;
+      SQLGetConnectAttr (hdbc, SQL_ATTR_CLIENT_CODEPAGE, &cp, 0, NULL);
+      if ((int) cp != db2Codepage) {
+        SQLDisconnect (hdbc);
+        SQLFreeHandle (SQL_HANDLE_DBC, hdbc);
+        db2Error_df (FDW_UNABLE_TO_ESTABLISH_CONNECTION, "DB2 client codepage does not match server_encoding",
+                     " connection to foreign DB2 server: codepage %u, expected CCSID %d; with db2_fdw_xa loaded the codepage cannot be set per connection, set DB2CODEPAGE=%d in the PostgreSQL server's environment",
+                     (unsigned) cp, db2Codepage, db2Codepage);
       }
     }
 
