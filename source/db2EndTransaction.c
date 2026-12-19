@@ -16,6 +16,7 @@ int              db2HasOpenTransaction(void* arg);
 void             db2MarkWrite         (DB2Session* session);
 int              db2OpenTransactions  (void);
 int              db2WrittenDatabases  (const char** first, const char** second, int* all_two_phase);
+int              db2WrittenConnections(void** conns, int max);
 static void      db2FinishTransaction (void* arg, int action, int noerror);
 
 /* actions of db2FinishTransaction */
@@ -99,6 +100,24 @@ int db2WrittenDatabases (const char** first, const char** second, int* all_two_p
     else if (count == 2)
       *second = connp->srvname;
   }
+  return count;
+}
+
+/* db2WrittenConnections
+ * Stores up to "max" connections whose open remote transaction modified data
+ * in "conns" and returns how many there are in total.
+ */
+int db2WrittenConnections (void** conns, int max) {
+  DB2ConnEntry* connp = NULL;
+  int           count = 0;
+
+  if (rootenvEntry != NULL)
+    for (connp = rootenvEntry->connlist; connp != NULL; connp = connp->right)
+      if (connp->xact_level > 0 && connp->wrote) {
+        if (count < max)
+          conns[count] = connp;
+        ++count;
+      }
   return count;
 }
 
