@@ -4,7 +4,7 @@
  * Global commit coordinator of db2_fdw_xa, the optional two-phase commit
  * companion extension of db2_fdw (see DISTRIBUTED_TRANSACTIONS.md).
  *
- * It implements ABI 1.2 (DB2FdwXaAbi.h) with DB2's static XA switch
+ * It implements ABI 1.3 (DB2FdwXaAbi.h) with DB2's static XA switch
  * (db2xa_switch_static_std): XA governs the transaction boundaries, while
  * db2_fdw keeps executing SQL through CLI.
  *
@@ -30,6 +30,12 @@
  *   branch (xa_commit) and removes the log; failures there are WARNINGs and
  *   keep the log for recovery (Phase 3). If the local transaction aborts
  *   instead, the prepared branches are rolled back.
+ * - PREPARE TRANSACTION (client_prepare) prepares the same way, also for a
+ *   single database, but leaves the branches prepared: COMMIT PREPARED or
+ *   ROLLBACK PREPARED decides the local transaction later, possibly in
+ *   another session or after a restart. Where the library is loaded, those
+ *   commands run the resolver for the database right away (utility hook);
+ *   elsewhere its next pass, or db2_fdw_xa_resolve_now(), finishes them.
  * - Otherwise, at pre-commit a branch is ended and committed in one phase
  *   (xa_end + xa_commit TMONEPHASE); db2_fdw is told the connection is
  *   handled, since SQLEndTran is refused inside a branch (SQL0925N).
@@ -64,6 +70,7 @@
 #include <replication/message.h>
 #include <storage/fd.h>
 #include <storage/proc.h>
+#include <tcop/utility.h>
 #include <utils/guc.h>
 #include <utils/memutils.h>
 #include <sys/stat.h>
@@ -73,7 +80,7 @@
 
 PG_MODULE_MAGIC;
 
-#define DB2_FDW_XA_VERSION "0.5.0"
+#define DB2_FDW_XA_VERSION "0.6.0"
 
 extern PGDLLEXPORT void _PG_init (void);
 PG_FUNCTION_INFO_V1(db2_fdw_xa_stats);
@@ -86,6 +93,9 @@ static void xaDisconnected  (void* branch);
 static int  xaAbortBranch   (void* branch, int is_parallel);
 static void xaBeginTransaction (void* branch, int two_phase_commit);
 static int  xaPrepareTransaction (void* const* branches, int n);
+static int  xaClientPrepare (void* const* branches, int n);
+static void xaProcessUtility (PlannedStmt* pstmt, const char* queryString, bool readOnlyTree, ProcessUtilityContext context,
+                              ParamListInfo params, QueryEnvironment* queryEnv, DestReceiver* dest, QueryCompletion* qc);
 static void xaXactCallback  (XactEvent event, void* arg);
 
 /* ---- per-backend state ---- */
@@ -138,6 +148,9 @@ static uint64 xaPrepares         = 0;
 static bool   logPending = false;
 static char   logPath[MAXPGPATH];
 
+/* the next ProcessUtility hook in the chain */
+static ProcessUtility_hook_type prevProcessUtility = NULL;
+
 /* db2_fdw_xa.inject_failure: for tests only, see _PG_init */
 static char*  injectFailure = NULL;
 
@@ -158,6 +171,7 @@ static DB2FdwXaAbi coordinator = {
   .abort_branch     = xaAbortBranch,
   .begin_transaction = xaBeginTransaction,
   .prepare_transaction = xaPrepareTransaction,
+  .client_prepare   = xaClientPrepare,
 };
 
 /* _PG_init
@@ -172,6 +186,9 @@ void _PG_init (void) {
 
   /* finishes prepared branches after the local commit or abort */
   RegisterXactCallback (xaXactCallback, NULL);
+  /* finishes them after COMMIT PREPARED or ROLLBACK PREPARED */
+  prevProcessUtility  = ProcessUtility_hook;
+  ProcessUtility_hook = xaProcessUtility;
 
   DefineCustomBoolVariable ("db2_fdw_xa.enabled",
                             "Coordinates the session's DB2 transactions through XA.",
@@ -613,14 +630,15 @@ static void writePrepareLog (XaRm** prm, int n, const char* gtrid) {
   logPending = true;
 }
 
-/* xaPrepareTransaction
- * Phase one of two-phase commit for a transaction that modified data in two
- * or more databases (ABI 1.2, called by db2_fdw's commit guard): write the
- * prepare log, then end and prepare the branch of every database written.
- * A database that turns out read-only (XA_RDONLY) needs no commit. Any
- * failure raises an ERROR; the abort then rolls back what was prepared.
+/* prepareBranches
+ * Phase one of two-phase commit: write the prepare log, then end and
+ * prepare the branch of every database written. A database that turns out
+ * read-only (XA_RDONLY) needs no commit. Any failure raises an ERROR; the
+ * abort then rolls back what was prepared. Passes back a transaction that
+ * wrote to fewer than "minDatabases" databases, or to a database outside a
+ * branch.
  */
-static int xaPrepareTransaction (void* const* branches, int n) {
+static int prepareBranches (void* const* branches, int n, int minDatabases) {
   XaRm**    prm   = palloc (n * sizeof (XaRm*));
   int       nprm  = 0;
   int       i;
@@ -644,7 +662,7 @@ static int xaPrepareTransaction (void* const* branches, int n) {
     if (j == nprm)
       prm[nprm++] = rm;
   }
-  if (nprm < 2)
+  if (nprm < minDatabases)
     return DB2_FDW_XA_PASSTHROUGH;
 
   /* The local commit decides the outcome: it needs a transaction id, and its
@@ -670,7 +688,7 @@ static int xaPrepareTransaction (void* const* branches, int n) {
     XaRm* rm = prm[i];
     int   rc;
 
-    if (i == 1 && xaInjected ("prepare"))
+    if (i == nprm - 1 && xaInjected ("prepare"))
       ereport (ERROR, (errcode (ERRCODE_TRANSACTION_ROLLBACK)
                       , errmsg ("db2_fdw_xa could not prepare the XA branch on database \"%s\": injected failure", rm->dbserver)));
     rc = db2xa_switch_static_std.xa_end_entry (&rm->xid, rm->rmid, TMSUCCESS);
@@ -703,16 +721,46 @@ static int xaPrepareTransaction (void* const* branches, int n) {
   return DB2_FDW_XA_HANDLED;
 }
 
+/* xaPrepareTransaction
+ * Two-phase commit for a transaction that modified data in two or more
+ * databases (ABI 1.2, called by db2_fdw's commit guard). xaXactCallback
+ * finishes the branches after the local commit or abort.
+ */
+static int xaPrepareTransaction (void* const* branches, int n) {
+  return prepareBranches (branches, n, 2);
+}
+
+/* xaClientPrepare
+ * PREPARE TRANSACTION of a transaction that modified data in one or more
+ * databases (ABI 1.3). The branches stay prepared after the local PREPARE
+ * TRANSACTION; the prepare log names the local transaction, so the resolver
+ * leaves them alone while it is prepared ("in progress") and finishes them
+ * once COMMIT PREPARED or ROLLBACK PREPARED has decided it.
+ */
+static int xaClientPrepare (void* const* branches, int n) {
+  return prepareBranches (branches, n, 1);
+}
+
 /* xaXactCallback
  * Phase two: after the local commit, commit every prepared branch; after an
  * abort, roll them back. The local transaction is already decided here, so
  * failures are WARNINGs and keep the prepare log for recovery (Phase 3).
+ * After PREPARE TRANSACTION the branches stay prepared, and so does the log.
  */
 static void xaXactCallback (XactEvent event, void* arg) {
   bool commit = false;
   bool clean  = true;
   int  i;
 
+  if (event == XACT_EVENT_PREPARE) {
+    if (logPending) {
+      for (i = 0; i < nrms; i++)
+        if (rms[i].state == BR_PREPARED)
+          rms[i].state = BR_DONE;
+      logPending = false;
+    }
+    return;
+  }
   if (event == XACT_EVENT_COMMIT || event == XACT_EVENT_PARALLEL_COMMIT)
     commit = true;
   else if (event != XACT_EVENT_ABORT && event != XACT_EVENT_PARALLEL_ABORT)
@@ -766,6 +814,31 @@ static void xaXactCallback (XactEvent event, void* arg) {
   if (clean && unlink (logPath) != 0 && errno != ENOENT)
     ereport (WARNING, (errcode_for_file_access (), errmsg ("db2_fdw_xa could not remove file \"%s\": %m", logPath)));
   logPending = false;
+}
+
+/* xaProcessUtility
+ * After COMMIT PREPARED or ROLLBACK PREPARED, finish the XA branches the
+ * transaction left prepared (if it was one of ours): the resolver runs for
+ * this database and decides by the now known local outcome. If that fails,
+ * its periodic pass or db2_fdw_xa_resolve_now() finishes them later.
+ */
+static void xaProcessUtility (PlannedStmt* pstmt, const char* queryString, bool readOnlyTree, ProcessUtilityContext context,
+                              ParamListInfo params, QueryEnvironment* queryEnv, DestReceiver* dest, QueryCompletion* qc) {
+  Node* parsetree = pstmt->utilityStmt;
+  bool  finish    = false;
+
+  if (IsA (parsetree, TransactionStmt)) {
+    TransactionStmtKind kind = ((TransactionStmt*) parsetree)->kind;
+
+    finish = kind == TRANS_STMT_COMMIT_PREPARED || kind == TRANS_STMT_ROLLBACK_PREPARED;
+  }
+  if (prevProcessUtility != NULL)
+    prevProcessUtility (pstmt, queryString, readOnlyTree, context, params, queryEnv, dest, qc);
+  else
+    standard_ProcessUtility (pstmt, queryString, readOnlyTree, context, params, queryEnv, dest, qc);
+  if (finish && xaHasLogs (MyDatabaseId) && !xaResolveDatabase (MyDatabaseId))
+    ereport (WARNING, (errmsg ("db2_fdw_xa could not run the in-doubt resolver for this database")
+                      , errhint ("The XA branches of the prepared transaction may still be prepared in DB2; run SELECT db2_fdw_xa_resolve_now() or wait for the next periodic pass.")));
 }
 
 /* ---- SQL functions ---- */

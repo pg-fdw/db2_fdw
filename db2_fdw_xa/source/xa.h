@@ -59,5 +59,7 @@ extern bool        xaEnabled;
 
 /* xaResolver.c */
 extern void        xaResolverInit (void);
+extern bool        xaHasLogs (Oid dboid);
+extern bool        xaResolveDatabase (Oid dboid);
 
 #endif

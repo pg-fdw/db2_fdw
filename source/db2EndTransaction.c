@@ -17,6 +17,8 @@ void             db2MarkWrite         (DB2Session* session);
 int              db2OpenTransactions  (void);
 int              db2WrittenDatabases  (const char** first, const char** second, int* all_two_phase);
 int              db2WrittenConnections(void** conns, int max);
+int              db2OpenConnections   (void** conns, int max);
+void             db2ConnectionInfo    (void* arg, int* wrote, int* two_phase, const char** dbserver);
 static void      db2FinishTransaction (void* arg, int action, int noerror);
 
 /* actions of db2FinishTransaction */
@@ -119,6 +121,37 @@ int db2WrittenConnections (void** conns, int max) {
         ++count;
       }
   return count;
+}
+
+/* db2OpenConnections
+ * Stores up to "max" connections with an open remote transaction in "conns"
+ * and returns how many there are in total.
+ */
+int db2OpenConnections (void** conns, int max) {
+  DB2ConnEntry* connp = NULL;
+  int           count = 0;
+
+  if (rootenvEntry != NULL)
+    for (connp = rootenvEntry->connlist; connp != NULL; connp = connp->right)
+      if (connp->xact_level > 0) {
+        if (count < max)
+          conns[count] = connp;
+        ++count;
+      }
+  return count;
+}
+
+/* db2ConnectionInfo
+ * For PostgreSQL-side code, which cannot see DB2ConnEntry: whether the open
+ * remote transaction of a connection modified data, whether it began with
+ * two_phase_commit on, and the connection's dbserver.
+ */
+void db2ConnectionInfo (void* arg, int* wrote, int* two_phase, const char** dbserver) {
+  DB2ConnEntry* connp = (DB2ConnEntry*) arg;
+
+  *wrote     = connp->wrote;
+  *two_phase = connp->two_phase_commit;
+  *dbserver  = connp->srvname;
 }
 
 /* db2EndTransaction
