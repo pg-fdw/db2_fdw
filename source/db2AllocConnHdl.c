@@ -78,6 +78,7 @@ DB2ConnEntry* db2AllocConnHdl(DB2EnvEntry* envp,const char* srvname, char* user,
                            srvname, jwt_token);
 
       if (connStrLen >= sizeof(connStr)) {
+        SQLFreeHandle (SQL_HANDLE_DBC, hdbc);
         db2Error_d (FDW_UNABLE_TO_ESTABLISH_CONNECTION, "connection string too long", " connection to foreign DB2 server");
       }
 
@@ -91,6 +92,8 @@ DB2ConnEntry* db2AllocConnHdl(DB2EnvEntry* envp,const char* srvname, char* user,
       db2Debug2("connect to database(%s) with JWT token - rc: %d, hdbc: %d", srvname, rc, hdbc);
       rc = db2CheckErr(rc, hdbc, SQL_HANDLE_DBC, __LINE__, __FILE__);
       if (rc != SQL_SUCCESS) {
+        /* the handle is not cached: free it, or closing the environment later fails (CLI0125E) */
+        SQLFreeHandle (SQL_HANDLE_DBC, hdbc);
         db2Error_df (FDW_UNABLE_TO_ESTABLISH_CONNECTION, "cannot authenticate with JWT token", " connection connectstring: %s ,%s", srvname, db2Message);
         db2Error_df (FDW_UNABLE_TO_ESTABLISH_CONNECTION, "cannot authenticate", " connection to foreign DB2 server,%s", db2Message);
       }
@@ -101,6 +104,8 @@ DB2ConnEntry* db2AllocConnHdl(DB2EnvEntry* envp,const char* srvname, char* user,
       db2Debug2("connect to database(%s) - rc: %d, hdbc: %d",srvname, rc, hdbc);
       rc = db2CheckErr(rc, hdbc, SQL_HANDLE_DBC, __LINE__, __FILE__);
       if (rc != SQL_SUCCESS) {
+        /* the handle is not cached: free it, or closing the environment later fails (CLI0125E) */
+        SQLFreeHandle (SQL_HANDLE_DBC, hdbc);
         db2Error_df (FDW_UNABLE_TO_ESTABLISH_CONNECTION, "cannot authenticate"," connection User: %s ,%s"            , user    , db2Message);
         db2Error_df (FDW_UNABLE_TO_ESTABLISH_CONNECTION, "cannot authenticate"," connection password: %s ,%s"        , password ? "***" : "NULL", db2Message);
         db2Error_df (FDW_UNABLE_TO_ESTABLISH_CONNECTION, "cannot authenticate"," connection connectstring: %s ,%s"   , srvname , db2Message);
@@ -183,6 +188,7 @@ static DB2ConnEntry* insertconnEntry(DB2ConnEntry* start, const char* srvname, c
   new->handlelist = NULL;
   new->hdbc       = hdbc;
   new->xact_level = 0;
+  new->wrote      = 0;
   new->two_phase_commit = 0;
   db2Exit2(": %x",new);
   return new;

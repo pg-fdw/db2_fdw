@@ -1,6 +1,8 @@
 # Distributed Transactions (Two-Phase Commit) — Design Plan
 
-Status: **Phase 0 scaffolded** (`db2_fdw_xa/`, see "Rollout phases"); Phases 1–4 not implemented. This document plans the work needed for
+Status: **Phase 0 done, Phase 1 in progress** (ABI 1.1, `two_phase_commit`
+option and the commit guard are in; the XA branch wrapper is next; see
+"Rollout phases"); Phases 2–4 not implemented. This document plans the work needed for
 db2_fdw to keep multiple DB2 connections consistent when one PostgreSQL
 transaction spans several `db2_fdw` foreign servers (or several user mappings
 against the same server).
@@ -656,9 +658,39 @@ try to work around them.
      no effect yet: the ≥2-writers guard that gives it meaning comes next.
      The option is deliberately not in the README yet, since it does nothing
      on its own until the guard and the XA path exist.
-   - **Next:** the per-connection `wrote` flag and the ≥2-writers guard, then
-     the XA branch wrapper (`xa_open` in `before_connect`, `xa_start` in
-     `begin_transaction`, `xa_end` + one-phase `xa_commit` when `HANDLED`).
+   - **`wrote` flag and commit guard (done).** `DB2ConnEntry.wrote` is set
+     by every write path before it executes (`db2MarkWrite()` from INSERT,
+     batch INSERT, UPDATE, DELETE and the direct-modify path; TRUNCATE sets
+     it in `db2ExecuteTruncate()`) and cleared with `xact_level` when the
+     remote transaction ends. A statement counts even if it changed no rows
+     or was rolled back to a savepoint (errs on the safe side). The guard
+     (`db2CheckCommitGuard()` in `source/db2Callbacks.c`) runs once per
+     transaction, at the first pre-commit callback, before any connection
+     commits, and counts distinct databases written
+     (`db2WrittenDatabases()`: `dbserver` compared case-insensitively;
+     different users count once; two different `dbserver` strings for the
+     same database count twice). With ≥2 it raises `ERROR`
+     (`0A000`, "cannot commit a transaction that modified data in N DB2
+     databases"); the local transaction aborts and every connection rolls
+     back. The hint names the reason: a server with `two_phase_commit` off,
+     `db2_fdw_xa` not loaded, or (all on and loaded) two-phase commit not
+     implemented yet. In Phase 1 every configuration is refused, since the
+     multi-database commit is Phase 2; Phase 2 adds an ABI field through
+     which the coordinator takes such transactions over. It fires without
+     `db2_fdw_xa` too. `DB2_close_connections()` now refuses while any
+     connection has an open remote transaction (`db2OpenTransactions()`),
+     replacing the process-global `dml_in_transaction` flag (removed), which
+     the direct-modify path never set. Covered by `tc042`; README
+     "Modifying foreign data" documents the rule.
+     Found on the way: a failed connect leaked its CLI connection handle, so
+     the next `DB2_close_connections()` failed with CLI0125E (fixed in
+     `db2AllocConnHdl()`); and TRUNCATE crashes for tables with column
+     options and commits pending work first (KNOWN_BUGS.md KB-002, not
+     fixed: it conflicts with XA branches, where `SQLEndTran` is refused).
+   - **Next:** the XA branch wrapper (`xa_open` in `before_connect`,
+     `xa_start` in `begin_transaction`, `xa_end` + one-phase `xa_commit`
+     when `HANDLED`), for a transaction that wrote to one database with
+     `two_phase_commit` on.
 3. **Phase 2 — real 2PC for the ≥2-connection case (in `db2_fdw_xa`)**, using
    the prepare/commit log. Needs a soak-test procedure that kills DB2
    connectivity to one server between prepare and commit (hard to script

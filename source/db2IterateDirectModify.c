@@ -6,6 +6,7 @@
 #include "DB2FdwDirectModifyState.h"
 
 /** external prototypes */
+extern void            db2MarkWrite              (DB2Session* session);
 extern int          db2IsStatementOpen        (DB2Session* session);
 extern void         db2PrepareQuery           (DB2Session* session, const char *query, DB2ResultColumn* resultList, unsigned long prefetch, int fetchsize);
 extern int          db2ExecuteQuery           (DB2Session* session, ParamDesc* paramList);
@@ -38,6 +39,8 @@ TupleTableSlot* db2IterateDirectModify(ForeignScanState *node) {
   MemoryContextReset (dmstate->temp_cxt);
   oldcontext = MemoryContextSwitchTo (dmstate->temp_cxt);
   db2PrepareQuery(dmstate->session, dmstate->query, NULL, dmstate->prefetch, dmstate->fetch_size);
+  /* the pushed-down UPDATE/DELETE modifies data: count this connection as written */
+  db2MarkWrite (dmstate->session);
   dmstate->num_tuples = db2ExecuteQuery (dmstate->session, dmstate->paramList);
   db2Debug2(" %d rows affected by this query", have_result);
   MemoryContextSwitchTo (oldcontext);
