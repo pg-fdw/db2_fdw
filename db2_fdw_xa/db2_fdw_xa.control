@@ -1,6 +1,6 @@
 # db2_fdw_xa extension
 comment = 'two-phase commit coordinator for db2_fdw (optional companion)'
-default_version = '0.2.0'
+default_version = '0.3.0'
 module_pathname = '$libdir/db2_fdw_xa'
 requires = 'db2_fdw'
 relocatable = true

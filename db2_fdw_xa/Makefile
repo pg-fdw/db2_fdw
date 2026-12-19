@@ -8,7 +8,7 @@ MODULE_big   = db2_fdw_xa
 OBJS         = source/xaCoordinator.o
 DATA         = $(wildcard sql/*--*.sql)
 # ../include holds DB2FdwXaAbi.h, shared with db2_fdw (never copy it here).
-# The DB2 client is linked for the XA switch (db2xa_switch_std), used from Phase 1 on.
+# The DB2 client is linked for the static XA switch (db2xa_switch_static_std).
 PG_CPPFLAGS  = -fPIC -I../include -isystem $(DB2_HOME)/include
 SHLIB_LINK   = -fPIC -L$(DB2_HOME)/lib64 -ldb2
 PG_CONFIG   ?= pg_config
