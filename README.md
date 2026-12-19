@@ -516,6 +516,28 @@ per connection: it is derived from the server's environment (locale, or the
 `DB2CODEPAGE` environment variable) and has to match PostgreSQL's
 `server_encoding`, otherwise db2_fdw refuses to connect.
 
+TRUNCATE on a foreign table runs DB2's `TRUNCATE TABLE ... IMMEDIATE`, which
+is much faster than `DELETE FROM` but is not part of the transaction: DB2
+runs it only as the first statement of a unit of work, and it cannot be
+undone.  db2_fdw therefore commits the DB2 unit of work before and after it,
+and refuses TRUNCATE whenever that commit would end more than reads:
+
+- when the transaction has already modified data in the same DB2 database
+  (those changes would be committed with it): commit first, or use
+  `DELETE FROM`;
+- inside a subtransaction (a savepoint or a PL/pgSQL block with an
+  `EXCEPTION` clause), whose DB2 savepoint the commit would discard;
+- on a foreign server with `two_phase_commit 'on'`, whose DB2 work belongs
+  to an XA transaction branch that must not be committed on its own.
+
+In a transaction block TRUNCATE is allowed with a warning: the rows are gone
+in DB2 even if the transaction is rolled back; changes made after it are
+part of the transaction as usual.  Use `DELETE FROM` when the rows must come
+back on rollback.  A TRUNCATE of several foreign tables truncates them one
+after the other, so an error on a later table does not restore the earlier
+ones.  `RESTART IDENTITY` maps to DB2's `RESTART IDENTITY`; DB2 delete
+triggers do not fire.
+
 EXPLAIN
 -------
 For the explain the db2expln CLI command is called. Therefore the bin path of DB2_HOME has to be include into the PATH environment variable.
