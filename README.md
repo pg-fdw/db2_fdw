@@ -779,6 +779,8 @@ run a number of tests.
 
 The DB2 database must be prepared as follows:
 - The sample database 'SAMPLE' has to be created.
+- A second database 'SAMPLE1' has to exist for the testcases that work
+  with two DB2 databases (foreign server `sample1` in `test/sql/tcfdw.sql`).
 A operating system user with password authentication hast to be created 
 and for the sake of simplification the rights DBADM granted on the SAMPLE 
 database.
@@ -786,6 +788,16 @@ database.
 The regression tests are run as follows:
 
     $ make installcheck
+
+The testcases of the two-phase commit companion `db2_fdw_xa` (tc036, tc037
+and tc043 to tc046) also need `db2_fdw_xa` installed
+(`make -C db2_fdw_xa install`), a DB2 client codepage that matches the
+PostgreSQL `server_encoding` and a free background worker slot; tc046 also needs
+`max_prepared_transactions` > 0.  If `db2_fdw_xa` is not installed, or
+`max_prepared_transactions` is 0, the affected testcases are skipped with
+a `SKIPPED:` line naming the missing prerequisite, and the other testcases
+still run.  Run them when changing db2_fdw's transaction handling: it is
+shared with `db2_fdw_xa`.
 
 7 Internals
 ===========
