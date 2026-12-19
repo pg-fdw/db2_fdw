@@ -16,12 +16,10 @@ extern int          db2ExecuteQuery           (DB2Session* session, ParamDesc* p
 extern int          db2FetchNext              (DB2Session* session, DB2ResultColumn* resultList);
 extern void         db2CloseStatement         (DB2Session* session);
 extern void         convertTuple              (DB2Session* session, DB2ResultColumn* reslist, DB2TupleIndexMode index_mode, int natts, Datum* values, bool* nulls);
-extern char*        deparseDate               (Datum datum);
-extern char*        deparseTimestamp          (Datum datum, bool hasTimezone);
+extern char*        db2SetQueryParams         (ParamDesc* paramList, ExprContext* econtext);
 
 /** local prototypes */
        TupleTableSlot* db2IterateForeignScan(ForeignScanState* node);
-static char*           setSelectParameters  (ParamDesc *paramList, ExprContext * econtext);
 
 /* db2IterateForeignScan
  * On first invocation (if there is no DB2 statement yet), get the actual parameter values and run the remote query against
@@ -42,7 +40,7 @@ TupleTableSlot* db2IterateForeignScan (ForeignScanState* node) {
     have_result = db2FetchNext (fdw_state->session, fdw_state->resultList);
   } else {
     /* fill the parameter list with the actual values */
-    char* paramInfo = setSelectParameters (fdw_state->paramList, econtext);
+    char* paramInfo = db2SetQueryParams (fdw_state->paramList, econtext);
     /* execute the DB2 statement and fetch the first row */
     db2Debug2("execute query in foreign table scan '%s'", paramInfo);
     db2PrepareQuery (fdw_state->session, fdw_state->query, fdw_state->resultList, fdw_state->prefetch, fdw_state->fetch_size);
@@ -74,85 +72,4 @@ TupleTableSlot* db2IterateForeignScan (ForeignScanState* node) {
   }
   db2Exit1();
   return slot;
-}
-
-/** setSelectParameters
- *   Set the current values of the parameters into paramList.
- *   Return a string containing the parameters set for a DEBUG message.
- */
-static char* setSelectParameters (ParamDesc* paramList, ExprContext* econtext) {
-  ParamDesc*     param;
-  Datum          datum;
-  HeapTuple      tuple;
-  TimestampTz    tstamp;
-  bool           is_null;
-  bool           first_param = true;
-  MemoryContext  oldcontext;
-  StringInfoData info;     /* list of parameters for DEBUG message */
-
-  db2Entry4();
-  db2Debug5("paramList: %x",paramList);
-  db2Debug5("econtext : %x",econtext);
-  
-  initStringInfo (&info);
-
-  /* switch to short lived memory context */
-  oldcontext = MemoryContextSwitchTo (econtext->ecxt_per_tuple_memory);
-
-  /* iterate parameter list and fill values */
-  for (param = paramList; param; param = param->next) {
-    if (param->txts) {
-      /* get transaction start timestamp */
-      tstamp = GetCurrentTransactionStartTimestamp ();
-
-      datum = TimestampGetDatum (tstamp);
-      is_null = false;
-    } else {
-      if (param->node) {
-        /* Evaluate the expression. This code path cannot be reached in 9.1 */
-        datum = ExecEvalExpr ((ExprState *) (param->node), econtext, &is_null);
-      } else {
-        is_null = true;
-      }
-    }
-
-    if (is_null) {
-      param->value = NULL;
-    } else {
-      if (param->type == DATEOID)
-        param->value = deparseDate (datum);
-      else if (param->type == TIMESTAMPOID || param->type == TIMESTAMPTZOID)
-        param->value = deparseTimestamp (datum, false/*(param->type == TIMESTAMPTZOID)*/);
-      else if (param->type == TIMEOID || param->type == TIMETZOID)
-        param->value = deparseTimestamp (datum, false/*(param->type == TIMETZOID)*/);
-      else {
-        regproc typoutput;
-
-        /* get the type's output function */
-        tuple = SearchSysCache1 (TYPEOID, ObjectIdGetDatum (param->type));
-        if (!HeapTupleIsValid (tuple)) {
-          elog (ERROR, "cache lookup failed for type %u", param->type);
-        }
-        typoutput = ((Form_pg_type) GETSTRUCT (tuple))->typoutput;
-        ReleaseSysCache (tuple);
-
-        /* convert the parameter value into a string */
-        param->value = DatumGetCString (OidFunctionCall1 (typoutput, datum));
-      }
-    }
-
-    /* build a parameter list for the DEBUG message */
-    if (first_param) {
-      first_param = false;
-      appendStringInfo (&info, ", parameters ?=\"%s\"", (param->value ? param->value : "(null)"));
-    } else {
-      appendStringInfo (&info, ", ?=\"%s\"", (param->value ? param->value : "(null)"));
-    }
-  }
-
-  /* reset memory context */
-  MemoryContextSwitchTo (oldcontext);
-
-  db2Exit4(": %s", info.data);
-  return info.data;
 }

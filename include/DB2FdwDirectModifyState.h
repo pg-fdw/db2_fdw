@@ -29,10 +29,6 @@ typedef struct db2FdwDirectModifyState {
   List*               retrieved_attrs;	      // attr numbers retrieved by RETURNING 
   bool		            set_processed;	        // do we set the command es_processed? 
   // for remote query execution 
-  int			            numParams;		          // number of parameters passed to query 
-  FmgrInfo*           param_flinfo;	          // output conversion functions for them 
-  List*               param_exprs;	          // executable expressions for param values 
-  const char**        param_values;	          // textual values of query parameters 
   // for storing result tuples 
   //  PGresult*       result;			              // result for query 
   int			            num_tuples;		          // # of result tuples 

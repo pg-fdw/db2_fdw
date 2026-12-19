@@ -39,7 +39,7 @@ IMPORT FOREIGN SCHEMA "DB2INST1" LIMIT TO (ORG) FROM SERVER tc045_a INTO tc045;
 IMPORT FOREIGN SCHEMA "DB2INST1" LIMIT TO (DATAXML) FROM SERVER tc045_b INTO tc045;
 ALTER FOREIGN TABLE tc045.org ALTER COLUMN deptnumb OPTIONS (ADD key 'true');
 ALTER FOREIGN TABLE tc045.dataxml ALTER COLUMN xmlid OPTIONS (ADD key 'true');
--- original value as an SQL literal (a subquery in SET fails, KNOWN_BUGS.md KB-003)
+-- original value as an SQL literal, restored at the end
 SELECT coalesce(trycount::text, 'NULL') AS orig_trycount FROM tc045.dataxml WHERE xmlid = 900001 \gset
 
 -- nothing in doubt

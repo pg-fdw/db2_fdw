@@ -1336,8 +1336,8 @@ static void printRemoteParam(int paramindex, Oid paramtype, int32 paramtypmod, d
 //char*       ptypename = deparse_type_name(paramtype, paramtypmod);
 
   db2Entry1();
-//  appendStringInfo(buf, "$%d::%s", paramindex, ptypename);
-  appendStringInfo(buf, ":p%d", paramindex);
+  /* DB2 CLI binds positional "?" markers (named markers need a CLI option) */
+  appendAsType(buf, paramtype);
   db2Exit1(": %s", buf->data);
 }
 
@@ -2360,28 +2360,15 @@ static void deparseConstExpr         (Const*             expr, deparse_expr_cxt*
 }
 
 static void deparseParamExpr         (Param*             expr, deparse_expr_cxt* ctx) {
-  ListCell* cell  = NULL;
-  char      parname[10];
-
   db2Entry1();
   /* don't try to handle interval parameters */
   if (!canHandleType (expr->paramtype) || expr->paramtype == INTERVALOID) {
     db2Debug2("!canHhandleType(expr->paramtype %d) || rxpr->paramtype == INTERVALOID)", expr->paramtype);
   } else {
-    /* find the index in the parameter list */
-    int index = 0;
-    foreach (cell, *(ctx->params_list)) {
-      ++index;
-      if (equal (expr, (Node*) lfirst (cell)))
-        break;
-    }
-    if (cell == NULL) {
-      /* add the parameter to the list */
-      ++index;
+    /* DB2 CLI parameter markers are positional: every "?" needs its own
+     * entry, also when the same Param occurs more than once */
+    if (ctx->params_list)
       *(ctx->params_list) = lappend (*(ctx->params_list), expr);
-    }
-    /* parameters will be called :p1, :p2 etc. */
-    snprintf (parname, 10, ":p%d", index);
     appendAsType (ctx->buf, expr->paramtype);
   }
   db2Exit1();
@@ -2478,23 +2465,10 @@ static void deparseVar(Var* expr, deparse_expr_cxt* ctx) {
   if (bms_is_member(expr->varno, relids) && expr->varlevelsup == 0) {
     deparseColumnRef(ctx->buf, expr->varno, expr->varattno, planner_rt_fetch(expr->varno, ctx->root), qualify_col);
   } else {
-    /* Treat like a Param */
+    /* Treat like a Param: one positional marker and list entry per occurrence */
     if (ctx->params_list) {
-      int       pindex  = 0;
-      ListCell* lc      = NULL;
-
-      /* find its index in params_list */
-      foreach(lc, *ctx->params_list) {
-        pindex++;
-        if (equal(expr, (Node*) lfirst(lc)))
-          break;
-      }
-      if (lc == NULL) {
-        /* not in list, so add it */
-        pindex++;
-        *ctx->params_list = lappend(*ctx->params_list, expr);
-      }
-      printRemoteParam(pindex, expr->vartype, expr->vartypmod, ctx);
+      *ctx->params_list = lappend(*ctx->params_list, expr);
+      printRemoteParam(list_length(*ctx->params_list), expr->vartype, expr->vartypmod, ctx);
     } else {
       printRemotePlaceholder(expr->vartype, expr->vartypmod, ctx);
     }

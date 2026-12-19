@@ -10,11 +10,11 @@
 
 extern DB2Session*              db2GetSession             (const char* connectstring, char* user, char* password, char* jwt_token, int two_phase_commit, int curlevel);
 extern DB2FdwDirectModifyState* db2GetFdwDirectModifyState(Oid foreigntableid, double* sample_percent, bool describe);
+extern ParamDesc*               db2QueryParams            (const char* query, List* exprStates);
 
        void       db2BeginDirectModify            (ForeignScanState* node, int eflags);
 static TupleDesc  get_tupdesc_for_join_scan_tuples(ForeignScanState* node);
 static void       init_returning_filter           (DB2FdwDirectModifyState* dmstate, List* fdw_scan_tlist, Index rtindex);
-static void       prepare_query_params            (PlanState* node, List* fdw_exprs, int numParams, FmgrInfo** param_flinfo, List** param_exprs, const char ***param_values);
 
 /* postgresBeginDirectModify
  * Prepare a direct foreign table modification
@@ -91,17 +91,9 @@ void db2BeginDirectModify(ForeignScanState* node, int eflags) {
         init_returning_filter(dmstate, fsplan->fdw_scan_tlist, rtindex);
     }
 
-    /* Prepare for processing of parameters used in remote query, if any. */
-    dmstate->numParams  = list_length(fsplan->fdw_exprs);
-    if (dmstate->numParams > 0) {
-      prepare_query_params( (PlanState*) node
-                          , fsplan->fdw_exprs
-                          , dmstate->numParams
-                          , &dmstate->param_flinfo
-                          , &dmstate->param_exprs
-                          , &dmstate->param_values
-                          );
-    }
+    /* the parameters of the remote query, in the order of its markers;
+     * db2IterateDirectModify() evaluates them */
+    dmstate->paramList = db2QueryParams (dmstate->query, ExecInitExprList (fsplan->fdw_exprs, (PlanState*) node));
   }
   db2Exit1();
 }
@@ -194,39 +186,3 @@ static void init_returning_filter(DB2FdwDirectModifyState* dmstate, List* fdw_sc
   }
   db2Exit4();
 }
-
-/* Prepare for processing of parameters used in remote query. */
-static void prepare_query_params(PlanState* node, List* fdw_exprs, int numParams, FmgrInfo** param_flinfo, List** param_exprs, const char ***param_values) {
-  int       i   = 0;
-  ListCell* lc  = NULL;
-
-  db2Entry4();
-  Assert(numParams > 0);
-
-  /* Prepare for output conversion of parameters used in remote query. */
-  *param_flinfo = db2alloc(sizeof(FmgrInfo) * numParams,"param_flinfo");
-
-  i = 0;
-  foreach(lc, fdw_exprs) {
-    Node* param_expr = (Node *) lfirst(lc);
-    Oid   typefnoid;
-    bool  isvarlena;
-
-    getTypeOutputInfo(exprType(param_expr), &typefnoid, &isvarlena);
-    fmgr_info(typefnoid, &(*param_flinfo)[i]);
-    i++;
-  }
-
-  /* Prepare remote-parameter expressions for evaluation.
-   * (Note: in practice, we expect that all these expressions will be just Params, so we could possibly do something 
-   * more efficient than using the full expression-eval machinery for this.
-   * But probably there would be little benefit, and it'd require postgres_fdw to know more than is desirable
-   * about Param evaluation.)
-   */
-  *param_exprs = ExecInitExprList(fdw_exprs, node);
-
-  /* Allocate buffer for text form of query parameters. */
-  *param_values = (const char **) db2alloc(numParams * sizeof(char *),"param_values");
-  db2Exit4();
-}
-
