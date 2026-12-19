@@ -34,6 +34,11 @@
  *   (xa_end + xa_commit TMONEPHASE); db2_fdw is told the connection is
  *   handled, since SQLEndTran is refused inside a branch (SQL0925N).
  * - On abort a branch is ended and rolled back (xa_end + xa_rollback).
+ * - Branches left in doubt (a crash or a lost DB2 connection between the two
+ *   phases) are finished by the resolver in xaResolver.c.
+ * - db2_fdw_xa.enabled (default on, fixed at session start) turns all of
+ *   this off for a session, for installations that put the library into
+ *   shared_preload_libraries to run the resolver.
  *
  * Limits of a backend that has the library loaded (accepted, see
  * DISTRIBUTED_TRANSACTIONS.md, "Still open after the prototype"): JWT
@@ -56,6 +61,7 @@
 #include <access/transam.h>
 #include <access/xact.h>
 #include <access/xlog.h>
+#include <replication/message.h>
 #include <storage/fd.h>
 #include <storage/proc.h>
 #include <utils/guc.h>
@@ -63,46 +69,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "DB2FdwXaAbi.h"
+#include "xa.h"
 
 PG_MODULE_MAGIC;
 
-#define DB2_FDW_XA_VERSION "0.4.0"
-
-/* ---- X/Open XA definitions (the DB2 client ships no xa.h) ---- */
-#define XIDDATASIZE  128
-#define MAXGTRIDSIZE  64
-#define MAXBQUALSIZE  64
-typedef struct { long formatID; long gtrid_length; long bqual_length; char data[XIDDATASIZE]; } XID;
-struct xa_switch_t {
-  char name[32]; long flags; long version;
-  int (*xa_open_entry)(char*, int, long);
-  int (*xa_close_entry)(char*, int, long);
-  int (*xa_start_entry)(XID*, int, long);
-  int (*xa_end_entry)(XID*, int, long);
-  int (*xa_rollback_entry)(XID*, int, long);
-  int (*xa_prepare_entry)(XID*, int, long);
-  int (*xa_commit_entry)(XID*, int, long);
-  int (*xa_recover_entry)(XID*, long, int, long);
-  int (*xa_forget_entry)(XID*, int, long);
-  int (*xa_complete_entry)(int*, int*, int, long);
-};
-/* static registration: the coordinator calls xa_start itself (the dynamic
- * db2xa_switch_std would expect a transaction manager's ax_reg instead) */
-extern struct xa_switch_t db2xa_switch_static_std;
-#define TMNOFLAGS    0x00000000L
-#define TMFAIL       0x20000000L
-#define TMSUCCESS    0x04000000L
-#define TMONEPHASE   0x40000000L
-#define XA_OK        0
-#define XA_RDONLY    3
-#define XA_HEURCOM   7
-#define XA_RBBASE    100
-#define XA_RBEND     107
-#define XAER_NOTA    (-4)
-
-/* formatID of every XID db2_fdw_xa creates: 'D2FX'. Recovery (Phase 3) must
- * only ever touch XIDs with this formatID. */
-#define DB2_FDW_XA_FORMAT_ID 0x44324658L
+#define DB2_FDW_XA_VERSION "0.5.0"
 
 extern PGDLLEXPORT void _PG_init (void);
 PG_FUNCTION_INFO_V1(db2_fdw_xa_stats);
@@ -163,15 +134,15 @@ static uint64 xaCommits          = 0;
 static uint64 xaRollbacks        = 0;
 static uint64 xaPrepares         = 0;
 
-/* directory of the prepare logs, relative to the data directory */
-#define XA_LOG_DIR "pg_db2_fdw_xact"
-
 /* the prepare log of the current transaction, while it has prepared branches */
 static bool   logPending = false;
 static char   logPath[MAXPGPATH];
 
 /* db2_fdw_xa.inject_failure: for tests only, see _PG_init */
 static char*  injectFailure = NULL;
+
+/* db2_fdw_xa.enabled: coordinate DB2 transactions in this session */
+bool          xaEnabled     = true;
 
 /* the struct published to db2_fdw, layout owned by DB2FdwXaAbi.h */
 static DB2FdwXaAbi coordinator = {
@@ -202,11 +173,21 @@ void _PG_init (void) {
   /* finishes prepared branches after the local commit or abort */
   RegisterXactCallback (xaXactCallback, NULL);
 
+  DefineCustomBoolVariable ("db2_fdw_xa.enabled",
+                            "Coordinates the session's DB2 transactions through XA.",
+                            "When off, the session does not open DB2 databases for XA and refuses foreign servers "
+                            "with two_phase_commit on. Fixed at session start, e.g. per database or role while "
+                            "db2_fdw_xa is in shared_preload_libraries for the in-doubt resolver.",
+                            &xaEnabled, true, PGC_BACKEND, 0, NULL, NULL, NULL);
   DefineCustomStringVariable ("db2_fdw_xa.inject_failure",
                               "Simulates a failure during two-phase commit (for tests only).",
                               "\"prepare\": the transaction fails after preparing the first database; "
-                              "\"commit\": after the local commit, the prepared branches are not committed (they stay in doubt).",
+                              "\"commit\": after the local commit, the prepared branches are not committed (they stay in doubt); "
+                              "\"abort_after_prepare\": the transaction fails after preparing every database, and the abort "
+                              "leaves the branches prepared; \"pause_after_prepare\", \"pause_before_commit\": sleep 60 s "
+                              "there (to kill the backend).",
                               &injectFailure, "", PGC_SUSET, GUC_NOT_IN_SAMPLE, NULL, NULL, NULL);
+  xaResolverInit ();
   #if PG_VERSION_NUM >= 150000
   MarkGUCPrefixReserved ("db2_fdw_xa");
   #else
@@ -217,7 +198,7 @@ void _PG_init (void) {
 /* injected
  * Is the test failure "what" requested through db2_fdw_xa.inject_failure?
  */
-static bool injected (const char* what) {
+bool xaInjected (const char* what) {
   return injectFailure != NULL && strcmp (injectFailure, what) == 0;
 }
 
@@ -226,7 +207,7 @@ static bool injected (const char* what) {
 /* xaResult
  * Name of an XA return code, for messages.
  */
-static const char* xaResult (int rc) {
+const char* xaResult (int rc) {
   switch (rc) {
     case 0:  return "XA_OK";
     case 3:  return "XA_RDONLY";
@@ -335,6 +316,8 @@ static void xaBeforeConnect (const char* dbserver, const char* user, const char*
   MemoryContext oldcxt;
 
   beforeConnectCalls++;
+  if (!xaEnabled)
+    return;
   if (user == NULL)
     user = "";
   if (jwt_token != NULL && jwt_token[0] != '\0')
@@ -391,7 +374,7 @@ static void xaConnected (void* branch, const char* dbserver, const char* user) {
   MemoryContext oldcxt;
 
   connectedCalls++;
-  if (i < 0)
+  if (i < 0 || !xaEnabled)
     return;
   oldcxt = MemoryContextSwitchTo (TopMemoryContext);
   if (nconns == maxconns) {
@@ -435,6 +418,13 @@ static void xaBeginTransaction (void* branch, int two_phase_commit) {
   beginCalls++;
   if (two_phase_commit)
     twoPhaseBegins++;
+  if (!xaEnabled) {
+    if (two_phase_commit)
+      ereport (ERROR, (errcode (ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE)
+                      , errmsg ("foreign server has two_phase_commit on, but db2_fdw_xa.enabled is off in this session")
+                      , errhint ("Set db2_fdw_xa.enabled to on for this database or role (it takes effect for new sessions).")));
+    return;
+  }
   if (rm == NULL) {
     if (two_phase_commit)
       ereport (ERROR, (errcode (ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE)
@@ -657,19 +647,30 @@ static int xaPrepareTransaction (void* const* branches, int n) {
   if (nprm < 2)
     return DB2_FDW_XA_PASSTHROUGH;
 
-  /* the local commit decides the outcome: it needs a transaction id, and its
-   * commit record must be flushed before any branch is committed */
-  (void) GetTopFullTransactionId ();
-  ForceSyncCommit ();
+  /* The local commit decides the outcome: it needs a transaction id, and its
+   * commit record must be flushed before any branch is committed. The id
+   * must also be in flushed WAL before the log names it: assigning it writes
+   * no WAL, and a transaction that changed only DB2 data writes none with
+   * it, so after a crash PostgreSQL would hand out the same id again, and an
+   * unrelated transaction's outcome would decide this log. A transactional
+   * WAL record with the id makes crash recovery advance past it, and the
+   * crashed transaction then reads as aborted. */
   memcpy (gtrid, prm[0]->xid.data, prm[0]->xid.gtrid_length);
   gtrid[prm[0]->xid.gtrid_length] = '\0';
+  (void) GetTopFullTransactionId ();
+  ForceSyncCommit ();
+  #if PG_VERSION_NUM >= 170000
+  XLogFlush (LogLogicalMessage ("db2_fdw_xa", gtrid, strlen (gtrid), true, true));
+  #else
+  XLogFlush (LogLogicalMessage ("db2_fdw_xa", gtrid, strlen (gtrid), true));
+  #endif
   writePrepareLog (prm, nprm, gtrid);
 
   for (i = 0; i < nprm; i++) {
     XaRm* rm = prm[i];
     int   rc;
 
-    if (i == 1 && injected ("prepare"))
+    if (i == 1 && xaInjected ("prepare"))
       ereport (ERROR, (errcode (ERRCODE_TRANSACTION_ROLLBACK)
                       , errmsg ("db2_fdw_xa could not prepare the XA branch on database \"%s\": injected failure", rm->dbserver)));
     rc = db2xa_switch_static_std.xa_end_entry (&rm->xid, rm->rmid, TMSUCCESS);
@@ -694,6 +695,11 @@ static int xaPrepareTransaction (void* const* branches, int n) {
     rm->state = BR_PREPARED;
   }
   pfree (prm);
+  if (xaInjected ("pause_after_prepare"))
+    pg_usleep (60L * 1000000L);
+  if (xaInjected ("abort_after_prepare"))
+    ereport (ERROR, (errcode (ERRCODE_TRANSACTION_ROLLBACK)
+                    , errmsg ("db2_fdw_xa failed after preparing the XA branches: injected failure")));
   return DB2_FDW_XA_HANDLED;
 }
 
@@ -720,15 +726,18 @@ static void xaXactCallback (XactEvent event, void* arg) {
     if (rm->state != BR_PREPARED)
       continue;
     if (commit) {
-      if (injected ("commit")) {
+      if (xaInjected ("commit")) {
         ereport (WARNING, (errmsg ("db2_fdw_xa did not commit the prepared XA branch on database \"%s\": injected failure", rm->dbserver)
                           , errdetail ("The branch stays prepared; prepare log \"%s\".", logPath)));
         clean = false;
         rm->state = BR_DONE;
         continue;
       }
+      if (xaInjected ("pause_before_commit"))
+        pg_usleep (60L * 1000000L);
       rc = db2xa_switch_static_std.xa_commit_entry (&rm->xid, rm->rmid, TMNOFLAGS);
-      if (rc == XA_OK || rc == XA_HEURCOM)
+      /* XAER_NOTA: the in-doubt resolver already finished it */
+      if (rc == XA_OK || rc == XA_HEURCOM || rc == XAER_NOTA)
         xaCommits++;
       else {
         ereport (WARNING, (errmsg ("db2_fdw_xa could not commit the prepared XA branch on database \"%s\": %s", rm->dbserver, xaResult (rc))
@@ -736,6 +745,13 @@ static void xaXactCallback (XactEvent event, void* arg) {
         clean = false;
       }
     } else {
+      if (xaInjected ("abort_after_prepare")) {
+        ereport (WARNING, (errmsg ("db2_fdw_xa did not roll back the prepared XA branch on database \"%s\": injected failure", rm->dbserver)
+                          , errdetail ("The branch stays prepared; prepare log \"%s\".", logPath)));
+        clean = false;
+        rm->state = BR_DONE;
+        continue;
+      }
       rc = db2xa_switch_static_std.xa_rollback_entry (&rm->xid, rm->rmid, TMNOFLAGS);
       if (rc == XA_OK || rc == XAER_NOTA || (rc >= XA_RBBASE && rc <= XA_RBEND))
         xaRollbacks++;

@@ -1,9 +1,9 @@
 # Distributed Transactions (Two-Phase Commit) — Design Plan
 
-Status: **Phases 0–2 done** (ABI 1.2, `two_phase_commit` option, commit
+Status: **Phases 0–3 done** (ABI 1.2, `two_phase_commit` option, commit
 guard, XA branch wrapper, two-phase commit across databases with a durable
-prepare log; see "Rollout phases"); Phase 3 (crash recovery) and Phase 4 not
-implemented. This document plans the work needed for
+prepare log, in-doubt resolver; see "Rollout phases"); Phase 4 (optional)
+not implemented. This document plans the work needed for
 db2_fdw to keep multiple DB2 connections consistent when one PostgreSQL
 transaction spans several `db2_fdw` foreign servers (or several user mappings
 against the same server).
@@ -416,20 +416,52 @@ only change is the one `find_rendezvous_variable` lookup described under
    aborted) → roll them back. Forcing the transaction id also guarantees a
    commit record exists even if the transaction changed nothing locally.
 
-4. **Crash / in-doubt recovery** (Phase 3; `db2_fdw_xa`'s own
-   `xactRecovery.c`, needs a `BackgroundWorker`). Because this lives
-   entirely in the companion extension, db2_fdw itself never needs
-   `shared_preload_libraries` or a bgworker — only installs that opt into
-   `db2_fdw_xa` take on that requirement.
-   - On `_PG_init`, scan `$PGDATA/pg_db2_fdw_xact/` for leftover log files
-     (and `*.tmp` files, which never got a branch prepared: delete them).
-   - A background worker resolves each leftover entry: look up the logged
-     transaction id's status (`TransactionIdDidCommit()`), connect to the
-     logged database to read the user mapping for the branch's `dbserver`
-     and DB2 user, `xa_open` the database, `xa_recover` to find our XIDs
-     (by `formatID` and `gtrid`), then `xa_commit` or `xa_rollback` them as
-     the local outcome says, and delete the log file. A branch `xa_recover`
-     no longer lists (`XAER_NOTA` / read-only / resolved by DB2) is done.
+   **And the id must be WAL-logged before the log names it** (found by the
+   Phase 3 crash test): assigning a transaction id writes no WAL, and a
+   transaction that changed only DB2 data writes no record with it. After a
+   crash, PostgreSQL resumes numbering below the logged id ("transaction ID
+   … is in the future") and later hands the same id to an unrelated
+   transaction, whose outcome would then decide the log (observed: the id
+   read as `committed` a minute after the restart). So the coordinator
+   writes a transactional logical-decoding message (prefix `db2_fdw_xa`,
+   payload the `gtrid`, `LogLogicalMessage()`) and flushes it before writing
+   the log; crash recovery then advances past the id, and the crashed
+   transaction reads as aborted. Logical decoding consumers see these
+   messages.
+
+4. **Crash / in-doubt recovery** (implemented in `db2_fdw_xa`'s
+   `xaResolver.c`). db2_fdw itself never needs `shared_preload_libraries` or
+   a background worker; only installs that opt into `db2_fdw_xa` do.
+   - The **resolver** is a background worker per database (a log names its
+     database, whose user mappings hold the DB2 passwords). For each log of
+     its database it reads the local transaction's status
+     (`pg_xact_status()`): `in progress` → skip (its backend finishes it);
+     `committed` → `xa_commit` every branch; `aborted` → `xa_rollback`;
+     unknown (too old) or an id "in the future" → `WARNING`, skip. It takes
+     the password from the user mapping of a db2_fdw server with that
+     `dbserver` (case-insensitively) for the logged role or PUBLIC with the
+     logged DB2 user, and `xa_open`s each database once. `XAER_NOTA`
+     (already finished by the owning backend or DB2) counts as done; a
+     heuristic outcome is logged (a `WARNING` if it contradicts the local
+     outcome) and `xa_forget`ten; only XIDs with our `formatID` are ever
+     touched. The log is removed once every branch is finished, otherwise
+     kept for the next pass.
+   - `db2_fdw_xa_resolve_now()` starts one resolver per database with logs
+     and waits for them (polling, see below); it returns the number of logs
+     left. It needs no `shared_preload_libraries`.
+   - With `db2_fdw_xa` in `shared_preload_libraries`, a **launcher** worker
+     does the same at server start (after removing `*.tmp` files of
+     interrupted log writes) and every `db2_fdw_xa.resolve_interval`
+     seconds (default 60). Preloading loads the coordinator into every
+     session; `db2_fdw_xa.enabled` (default on, `PGC_BACKEND`) turns it off
+     per database or role (`ALTER DATABASE … SET db2_fdw_xa.enabled = off`);
+     such sessions refuse servers with `two_phase_commit` on.
+   - Races with the owning backend are harmless by construction: while its
+     transaction is in progress the log is skipped; afterwards both sides
+     drive the branches to the same outcome, and whoever comes second gets
+     `XAER_NOTA`, which the coordinator also counts as done (verified: the
+     resolver committed while the backend paused before its own
+     `xa_commit`).
 
 ### Sequence (transaction touching two db2_fdw servers)
 
@@ -772,9 +804,7 @@ try to work around them.
    made the values visible in both databases; then the log file was
    removed by hand. DB2's own `LIST INDOUBT TRANSACTIONS` is the equivalent
    tool on the DB2 server. Phase 3 automates this.
-   **Not covered yet:** a crash between prepare and the local commit (needs
-   Phase 3's resolver to decide by the logged transaction id); a crash after
-   the local commit is the same case as the manual procedure.
+   Phase 3 covers both crash windows (see its result below).
 4. **Phase 3 — crash recovery worker (in `db2_fdw_xa`).** Test via `pg_ctl
    stop -m immediate` (or `kill -9` of the backend) between prepare and
    commit, then verify on restart that DB2 shows the branch committed on
@@ -787,6 +817,35 @@ try to work around them.
    unresolvable case — both are part of this phase's scope, not an
    afterthought, since Phase 3 is what makes in-doubt branches an operational
    reality operators need tools for.
+
+   **Phase 3 result (done, `db2_fdw_xa` 0.5.0).** Resolver, launcher and
+   functions as described in Architecture item 4, plus
+   `db2_fdw_xa_in_doubt()` (gtrid, local xid and its status, database,
+   role, branches, when logged; superuser only, like the other two).
+   `db2_fdw_xa.inject_failure` gained `abort_after_prepare` (abort after
+   every branch prepared, the abort leaves them prepared) and
+   `pause_after_prepare` / `pause_before_commit` (sleep 60 s there, to kill
+   the backend). Covered by `tc045` (commit and rollback direction through
+   `db2_fdw_xa_resolve_now()`, readers not blocked meanwhile, `forget`
+   refusing anything but a gtrid, `enabled` fixed per session).
+   **Crash tests (manual, PG 18 with `shared_preload_libraries =
+   'db2_fdw_xa'`, `resolve_interval = 10`):**
+   - Backend killed (`kill -9`, crash restart) after both databases
+     prepared, before the local commit: right after the restart the
+     launcher read the transaction as aborted and rolled back both
+     branches; DB2 kept the old values. (The first attempt found the
+     "id in the future" problem described in Architecture item 3; the
+     branches of that attempt were rolled back by hand and the log removed
+     with `db2_fdw_xa_forget()`.)
+   - Backend killed after the local commit, before `xa_commit`: the
+     launcher committed both branches; DB2 and the local insert agree.
+   - Without a crash (`inject_failure = 'commit'`): the next periodic pass
+     committed the branches within the interval.
+   - The launcher first waited with `WaitForBackgroundWorkerShutdown()`;
+     right after a crash restart its wake-up was lost once (the next pass
+     came only after an unrelated SIGHUP), so it now polls the worker's
+     state every second. Its SIGTERM handler is `die`, so a shutdown also
+     ends that wait.
 5. **Phase 4 (stretch, optional) — client-driven `PREPARE TRANSACTION`.** Once
    branches are durable via XA, reconsider today's hard error at
    `XACT_EVENT_PRE_PREPARE`: key the durable log by PostgreSQL's own GID

@@ -494,10 +494,15 @@ a savepoint.
 The optional `db2_fdw_xa` extension (in `db2_fdw_xa/`, under development)
 commits such transactions with two-phase commit when every foreign server
 involved has the option `two_phase_commit 'on'`; see
-`DISTRIBUTED_TRANSACTIONS.md`.  Recovering transactions left in doubt by a
-crash or a lost DB2 connection between the two phases is not automated yet
-(they keep a log file in `$PGDATA/pg_db2_fdw_xact`).  Once loaded in a
-session, `db2_fdw_xa` opens every DB2 database for XA, so it must be loaded
+`DISTRIBUTED_TRANSACTIONS.md`.  A transaction left in doubt by a crash or a
+lost DB2 connection between the two phases keeps a log file in
+`$PGDATA/pg_db2_fdw_xact`; `db2_fdw_xa_in_doubt()` lists them and
+`db2_fdw_xa_resolve_now()` finishes them as the PostgreSQL transaction ended.
+With `db2_fdw_xa` in `shared_preload_libraries` this also happens
+automatically at server start and every `db2_fdw_xa.resolve_interval`
+seconds; preloading loads it into every session, so set
+`db2_fdw_xa.enabled = off` for the databases or roles that do not use it.
+Once loaded in a session, `db2_fdw_xa` opens every DB2 database for XA, so it must be loaded
 before the session's first DB2 connection, it does not support `jwt_token`
 user mappings, and DB2 then no longer lets db2_fdw set the client codepage
 per connection: it is derived from the server's environment (locale, or the
