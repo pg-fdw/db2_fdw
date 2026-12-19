@@ -21,6 +21,7 @@ void subtransactionCallback(SubXactEvent event, SubTransactionId mySubid, SubTra
 void db2XaBeforeConnect    (const char* dbserver, const char* user, const char* password, const char* jwt_token);
 void db2XaConnected        (void* conn, const char* dbserver, const char* user);
 void db2XaDisconnected     (void* conn);
+int  db2XaEnrolsConnections(void);
 void db2XaBegin            (void* conn, int two_phase_commit);
 static const DB2FdwXaAbi* db2XaCoordinator (void);
 static void db2PreCommit   (void* arg, int is_parallel);
@@ -153,6 +154,17 @@ void db2XaBeforeConnect (const char* dbserver, const char* user, const char* pas
 
   if (xa != NULL && DB2_FDW_XA_HAS (xa, before_connect))
     xa->before_connect (dbserver, user, password, jwt_token);
+}
+
+/* db2XaEnrolsConnections
+ * True when a coordinator offering before_connect (ABI 1.1) is loaded: it
+ * xa_opens every database before connecting, so each new connection is
+ * part of DB2's XA environment, which refuses SQL_ATTR_CLIENT_CODEPAGE.
+ */
+int db2XaEnrolsConnections (void) {
+  const DB2FdwXaAbi* xa = db2XaCoordinator ();
+
+  return (xa != NULL && DB2_FDW_XA_HAS (xa, before_connect)) ? 1 : 0;
 }
 
 /* db2XaConnected

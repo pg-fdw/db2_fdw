@@ -495,6 +495,17 @@ optional `db2_fdw_xa` extension and the `two_phase_commit` server option; see
 `DISTRIBUTED_TRANSACTIONS.md`.  Until then, modify one DB2 database per
 transaction.
 
+The optional `db2_fdw_xa` extension (in `db2_fdw_xa/`, under development)
+already runs transactions on foreign servers with the option
+`two_phase_commit 'on'` as DB2 XA branches, still limited to one modified
+database per transaction.  Once loaded in a session it opens every DB2
+database for XA, so it must be loaded before the session's first DB2
+connection, it does not support `jwt_token` user mappings, and DB2 then no
+longer lets db2_fdw set the client codepage per connection: it is derived
+from the server's environment (locale, or the `DB2CODEPAGE` environment
+variable) and has to match PostgreSQL's `server_encoding`, otherwise db2_fdw
+refuses to connect.
+
 EXPLAIN
 -------
 For the explain the db2expln CLI command is called. Therefore the bin path of DB2_HOME has to be include into the PATH environment variable.

@@ -1,8 +1,8 @@
 # Distributed Transactions (Two-Phase Commit) — Design Plan
 
-Status: **Phase 0 done, Phase 1 in progress** (ABI 1.1, `two_phase_commit`
-option and the commit guard are in; the XA branch wrapper is next; see
-"Rollout phases"); Phases 2–4 not implemented. This document plans the work needed for
+Status: **Phase 0 done, Phase 1 done** (ABI 1.1, `two_phase_commit`
+option, commit guard and XA branch wrapper; see "Rollout phases");
+Phases 2–4 not implemented. This document plans the work needed for
 db2_fdw to keep multiple DB2 connections consistent when one PostgreSQL
 transaction spans several `db2_fdw` foreign servers (or several user mappings
 against the same server).
@@ -465,6 +465,7 @@ committed data only.
 | `SQLEndTran(COMMIT)` **inside** an active branch | rejected: `SQL0925N SQL COMMIT invalid for application execution environment` |
 | Second `xa_open` for the same database (`DB=sample` after `DB=SAMPLE`) | `XAER_INVAL`; both connections then belong to the first RM's branch |
 | New connection to a database **not** `xa_open`ed, in a process that has called `xa_open` | fails: `SQL1248N Database "SAMPLE1" not defined with the transaction manager`, **even after `xa_close`** |
+| `SQL_ATTR_CLIENT_CODEPAGE` set on a connection opened after `xa_open` (found in Phase 1 with a small CLI probe) | `SQLSetConnectAttr` succeeds, the following connect fails: `CLI0208E The codepage could not be set for this connection because the connection is part of an XA environment`. Without the attribute the connection uses the codepage DB2 derives from the process locale (or `DB2CODEPAGE`). |
 
 The `xa_open` string used: `DB=<catalog alias>,UID=<user>,PWD=<password>`.
 
@@ -687,10 +688,41 @@ try to work around them.
      `db2AllocConnHdl()`); and TRUNCATE crashes for tables with column
      options and commits pending work first (KNOWN_BUGS.md KB-002, not
      fixed: it conflicts with XA branches, where `SQLEndTran` is refused).
-   - **Next:** the XA branch wrapper (`xa_open` in `before_connect`,
-     `xa_start` in `begin_transaction`, `xa_end` + one-phase `xa_commit`
-     when `HANDLED`), for a transaction that wrote to one database with
-     `two_phase_commit` on.
+   - **XA branch wrapper (done, `db2_fdw_xa` 0.3.0).** The coordinator
+     links the static switch `db2xa_switch_static_std` and keeps one resource
+     manager (RM) per database (`dbserver` compared case-insensitively,
+     `rmid` = its index) in `TopMemoryContext`. `before_connect` `xa_open`s
+     each database once per backend (`DB=<dbserver>[,UID=..,PWD=..]`, the
+     string zeroed afterwards), for every server, `two_phase_commit` on or
+     off (prototype consequence 3). It refuses with an ERROR: `jwt_token`
+     mappings, a second DB2 user on an already opened database (the
+     accepted limits above), and `,` in `xa_open` values. `connected` /
+     `disconnected` map connections to RMs. `begin_transaction` decides the
+     RM's mode for the local transaction (keyed by the local transaction
+     id): on → `xa_start` with XID `formatID` 0x44324658 ("D2FX"), `gtrid`
+     `pg-<system id>-<pid>-<lxid>`, `bqual` `rm<rmid>`; connections of the
+     same database must agree (ERROR otherwise), and a connection opened
+     before the companion was loaded cannot become a branch (ERROR with a
+     hint to `DB2_close_connections()` or `session_preload_libraries`).
+     `pre_commit` of a branch: `xa_end(TMSUCCESS)` + `xa_commit(TMONEPHASE)`,
+     `HANDLED` (also for further connections of the same RM); servers with
+     the option off are `PASSTHROUGH` to `SQLEndTran`. `abort_branch`:
+     `xa_end(TMFAIL)` + `xa_rollback` (failures are WARNINGs, the abort
+     continues). Savepoints work inside a branch (db2_fdw's
+     `SAVEPOINT`/`ROLLBACK TO` are plain SQL). `db2_fdw_xa_stats()` gained
+     `xa_opens`, `xa_starts`, `xa_commits`, `xa_rollbacks`.
+     db2_fdw side: under XA (a coordinator offering `before_connect` is
+     loaded, `db2XaEnrolsConnections()`), `db2AllocConnHdl()` no longer sets
+     `SQL_ATTR_CLIENT_CODEPAGE` (CLI0208E, see the prototype table); after
+     connecting it compares the effective client codepage with the CCSID for
+     `server_encoding` and refuses the connection on a mismatch, with a hint
+     to set `DB2CODEPAGE` in the server's environment (verified with a
+     `WIN1252` database under the `C` locale: codepage 819 vs 1252).
+     Covered by `tc043` (commit, rollback, error, savepoint, read-only,
+     `off` server alongside, guard, mode mismatch, early connection,
+     reconnect); `tc037` and `tc042` now load the companion before their
+     first connection or reconnect after loading it.
+   - **Next: Phase 2.**
 3. **Phase 2 — real 2PC for the ≥2-connection case (in `db2_fdw_xa`)**, using
    the prepare/commit log. Needs a soak-test procedure that kills DB2
    connectivity to one server between prepare and commit (hard to script

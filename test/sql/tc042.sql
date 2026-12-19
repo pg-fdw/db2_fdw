@@ -79,6 +79,8 @@ UPDATE tc042.org SET location = 'TC042 D' WHERE deptnumb = 10;
 UPDATE tc042.dataxml SET trycount = trycount WHERE xmlid = 900001;
 COMMIT;
 CREATE EXTENSION db2_fdw_xa;
+-- reconnect, so db2_fdw_xa enrolls the connections
+SELECT db2_close_connections();
 SELECT db2_fdw_xa_reset_stats();
 BEGIN;
 UPDATE tc042.org SET location = 'TC042 D' WHERE deptnumb = 10;
@@ -102,6 +104,9 @@ SELECT db2_close_connections();
 DROP SCHEMA tc042 CASCADE;
 DROP USER MAPPING FOR PUBLIC SERVER tc042_lc;
 DROP SERVER tc042_lc;
+-- db2_fdw_xa was loaded above, which cannot be undone in a backend
+\c
+set log_min_messages=debug5;
 --
 -- END of TC042
 --
