@@ -478,8 +478,9 @@ within a remote transaction that db2_fdw commits or rolls back together with
 the local PostgreSQL transaction.  Each DB2 database is reached through its
 own connection, and each connection commits on its own.
 
-A transaction may read from any number of DB2 databases, but it may modify
-data in only one of them.  When a transaction has modified data in two or
+A transaction may read from any number of DB2 databases, but unless it is
+committed with two-phase commit (see below) it may modify data in only one of
+them.  When a transaction has modified data in two or
 more DB2 databases, db2_fdw refuses to commit it with the error
 `cannot commit a transaction that modified data in 2 DB2 databases`, and the
 whole transaction is rolled back, in DB2 and in PostgreSQL.  Committing the
@@ -490,21 +491,18 @@ used with different users) count as one database.  A statement counts as
 modifying data even if it changed no rows, and even if it was rolled back to
 a savepoint.
 
-Committing such transactions with two-phase commit is planned through the
-optional `db2_fdw_xa` extension and the `two_phase_commit` server option; see
-`DISTRIBUTED_TRANSACTIONS.md`.  Until then, modify one DB2 database per
-transaction.
-
 The optional `db2_fdw_xa` extension (in `db2_fdw_xa/`, under development)
-already runs transactions on foreign servers with the option
-`two_phase_commit 'on'` as DB2 XA branches, still limited to one modified
-database per transaction.  Once loaded in a session it opens every DB2
-database for XA, so it must be loaded before the session's first DB2
-connection, it does not support `jwt_token` user mappings, and DB2 then no
-longer lets db2_fdw set the client codepage per connection: it is derived
-from the server's environment (locale, or the `DB2CODEPAGE` environment
-variable) and has to match PostgreSQL's `server_encoding`, otherwise db2_fdw
-refuses to connect.
+commits such transactions with two-phase commit when every foreign server
+involved has the option `two_phase_commit 'on'`; see
+`DISTRIBUTED_TRANSACTIONS.md`.  Recovering transactions left in doubt by a
+crash or a lost DB2 connection between the two phases is not automated yet
+(they keep a log file in `$PGDATA/pg_db2_fdw_xact`).  Once loaded in a
+session, `db2_fdw_xa` opens every DB2 database for XA, so it must be loaded
+before the session's first DB2 connection, it does not support `jwt_token`
+user mappings, and DB2 then no longer lets db2_fdw set the client codepage
+per connection: it is derived from the server's environment (locale, or the
+`DB2CODEPAGE` environment variable) and has to match PostgreSQL's
+`server_encoding`, otherwise db2_fdw refuses to connect.
 
 EXPLAIN
 -------
