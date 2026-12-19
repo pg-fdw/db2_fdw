@@ -5,7 +5,7 @@
 #   sudo PG_CONFIG=/usr/pgsql-<v>/bin/pg_config make -C db2_fdw_xa install
 EXTENSION    = db2_fdw_xa
 MODULE_big   = db2_fdw_xa
-OBJS         = source/xaCoordinator.o
+OBJS         = source/xaCoordinator.o source/xaResolver.o
 DATA         = $(wildcard sql/*--*.sql)
 # ../include holds DB2FdwXaAbi.h, shared with db2_fdw (never copy it here).
 # The DB2 client is linked for the static XA switch (db2xa_switch_static_std).
