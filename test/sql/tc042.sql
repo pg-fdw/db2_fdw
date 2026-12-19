@@ -3,9 +3,10 @@
 --
 -- Every DB2 connection commits on its own, so a transaction that modified
 -- data in two DB2 databases could end up committed in one and rolled back in
--- the other. Until db2_fdw_xa commits such transactions with two-phase
--- commit, db2_fdw refuses to commit them: an ERROR before any connection
--- commits, so the local transaction aborts and every connection rolls back.
+-- the other. Unless db2_fdw_xa commits such a transaction with two-phase
+-- commit (every server involved has two_phase_commit on, see tc044), db2_fdw
+-- refuses to commit it: an ERROR before any connection commits, so the local
+-- transaction aborts and every connection rolls back.
 -- Reading from any number of databases while writing to at most one is
 -- unaffected, and so is writing to one database through several connections
 -- (foreign servers whose dbserver differs only in case, or other users).
@@ -78,17 +79,6 @@ BEGIN;
 UPDATE tc042.org SET location = 'TC042 D' WHERE deptnumb = 10;
 UPDATE tc042.dataxml SET trycount = trycount WHERE xmlid = 900001;
 COMMIT;
-CREATE EXTENSION db2_fdw_xa;
--- reconnect, so db2_fdw_xa enrolls the connections
-SELECT db2_close_connections();
-SELECT db2_fdw_xa_reset_stats();
-BEGIN;
-UPDATE tc042.org SET location = 'TC042 D' WHERE deptnumb = 10;
-UPDATE tc042.dataxml SET trycount = trycount WHERE xmlid = 900001;
-COMMIT;
--- refused before the coordinator was asked to commit anything
-SELECT pre_commit_calls FROM db2_fdw_xa_stats();
-DROP EXTENSION db2_fdw_xa;
 ALTER SERVER sample OPTIONS (DROP two_phase_commit);
 ALTER SERVER sample1 OPTIONS (DROP two_phase_commit);
 SELECT location FROM tc042.org WHERE deptnumb = 10;
@@ -104,9 +94,6 @@ SELECT db2_close_connections();
 DROP SCHEMA tc042 CASCADE;
 DROP USER MAPPING FOR PUBLIC SERVER tc042_lc;
 DROP SERVER tc042_lc;
--- db2_fdw_xa was loaded above, which cannot be undone in a backend
-\c
-set log_min_messages=debug5;
 --
 -- END of TC042
 --
