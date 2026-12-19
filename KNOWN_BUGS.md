@@ -235,3 +235,92 @@ create DB2 tables itself). Then a `tcNNN` that inserts rows through the
 foreign table, truncates in autocommit (crash regression), and runs
 `BEGIN; UPDATE ...; TRUNCATE ...; ROLLBACK;` to pin down the chosen
 semantics.
+
+---
+
+## KB-003: Pushed-down UPDATE/DELETE with a parameter fails with CLI0100E
+
+- Found: 2026-12-19, on PG 19.0 / DB2 12.1.3, master `f7029bf`
+- Status: confirmed
+- Severity: error (the statement fails, nothing is changed)
+- Affects: every UPDATE/DELETE that db2_fdw pushes down to DB2 ("direct
+  modify", `Foreign Update`/`Foreign Delete` in EXPLAIN) whose remote SQL
+  contains a parameter marker: a value from a subquery (InitPlan), and any
+  `$n` parameter of a generic plan. The latter includes prepared statements
+  once the plan cache picks the generic plan (immediately with
+  `plan_cache_mode = force_generic_plan`), and so PL/pgSQL functions, whose
+  statements may switch to a generic plan after five executions. Not affected:
+  the same statements with constants, and the non-pushed-down path
+  (`ExecForeignUpdate`/`ExecForeignDelete`).
+
+### Reproduce
+
+Any foreign table with a key column (here ORG imported from SAMPLE, with
+`deptnumb` marked `key 'true'`):
+
+```sql
+CREATE TABLE o2 AS SELECT 'Boston'::varchar(13) AS v;
+UPDATE soff.org SET location = (SELECT v FROM o2) WHERE deptnumb = 15;
+
+SET plan_cache_mode = force_generic_plan;
+PREPARE p(int) AS UPDATE soff.org SET location = location WHERE deptnumb = $1;
+EXECUTE p(15);
+PREPARE q(int) AS DELETE FROM soff.org WHERE deptnumb = $1 + 1000;
+EXECUTE q(15);
+```
+
+### Observed vs. expected
+
+Each statement fails:
+
+```
+ERROR:  error executing query: SQLExecute failed to execute remote query
+DETAIL:  SQLSTATE = 07001  SQLCODE = -99999
+[IBM][CLI Driver] CLI0100E  Wrong number of parameters. SQLSTATE=07001
+```
+
+Expected: the parameter value is sent with the remote statement and the
+UPDATE/DELETE runs, as it does with a constant
+(`SET location = (SELECT 'Boston'::varchar)` works, since the planner folds it).
+
+### Cause
+
+The remote SQL built by `db2PlanDirectModify` contains a `?` marker per entry
+of `fsplan->fdw_exprs`, but no value is ever bound for it:
+
+- `db2BeginDirectModify()` (`source/db2BeginDirectModify.c`) only calls
+  `prepare_query_params()`, which fills `param_flinfo`, `param_exprs` and
+  `param_values` (postgres_fdw's layout). It never builds
+  `dmstate->paramList`, the `ParamDesc` list db2_fdw's execution layer binds
+  from.
+- `db2IterateDirectModify()` (`source/db2IterateDirectModify.c`) passes
+  `dmstate->paramList` (still NULL) to `db2ExecuteQuery()`. The code that
+  would evaluate the expressions is commented out there ("nachfolgende Werte
+  in ParamDesc Liste zusammenfassen").
+
+DB2 CLI then executes a statement with unbound markers: CLI0100E.
+
+### Fix outline
+
+Do for direct modify what the scan path does:
+
+- in `db2BeginDirectModify()`, build `dmstate->paramList` from
+  `ExecInitExprList(fsplan->fdw_exprs, ...)` like `addExprParams()` in
+  `source/db2BeginForeignScan.c` (type, `BIND_STRING`/`BIND_NUMBER`, `node`);
+- in `db2IterateDirectModify()`, evaluate them into the `ParamDesc` values
+  before `db2ExecuteQuery()`, like `setSelectParameters()` in
+  `source/db2IterateForeignScan.c` (best factored into one shared helper);
+- check that the order of `paramList` matches the order of the markers in
+  the deparsed SQL (the scan path prepends, i.e. builds the list in reverse);
+- remove `prepare_query_params()` and the unused `param_*` fields if nothing
+  else needs them.
+
+### Test to add
+
+A tcNNN with: UPDATE with an InitPlan value in SET, UPDATE and DELETE with
+an InitPlan value in WHERE, a prepared UPDATE and DELETE under
+`plan_cache_mode = force_generic_plan` (two parameters, of string and
+numeric type, to catch a reversed order), and a PL/pgSQL function updating
+by key executed more than five times. Verify the DB2 data afterwards and
+restore it.
+

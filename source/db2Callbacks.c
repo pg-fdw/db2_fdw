@@ -12,6 +12,7 @@ extern void         db2EndSubtransaction      (void* arg, int nest_level, int is
 extern void         db2ForgetTransaction      (void* arg);
 extern int          db2HasOpenTransaction     (void* arg);
 extern int          db2WrittenDatabases       (const char** first, const char** second, int* all_two_phase);
+extern int          db2WrittenConnections     (void** conns, int max);
 
 /** local prototypes */
 void db2RegisterCallback   (void* arg);
@@ -67,33 +68,48 @@ static const DB2FdwXaAbi* db2XaCoordinator (void) {
 }
 
 /* db2CheckCommitGuard
- * Refuse to commit a transaction that wrote to two or more DB2 databases.
- * Every DB2 connection commits on its own, so a failure between two commits
- * would leave one database committed and the other rolled back. Until
- * db2_fdw_xa commits such transactions with two-phase commit, the only safe
- * answer is an ERROR before anything is committed; the local transaction then
- * aborts and every connection is rolled back. Reading from any number of
- * databases while writing to at most one is unaffected.
+ * Handle a transaction that wrote to two or more DB2 databases. Every DB2
+ * connection commits on its own, so a failure between two commits would
+ * leave one database committed and the other rolled back. If every writing
+ * connection runs with two_phase_commit on and db2_fdw_xa offers
+ * prepare_transaction (ABI 1.2), the coordinator prepares all of them now
+ * (two-phase commit) and finishes them after the local commit. Otherwise the
+ * only safe answer is an ERROR before anything is committed; the local
+ * transaction then aborts and every connection is rolled back. Reading from
+ * any number of databases while writing to at most one is unaffected.
  *
  * db2_fdw registers one transaction callback per connection, so this runs at
  * the first pre-commit callback of a transaction, before any connection has
  * committed, and looks at all connections at once.
  */
 static void db2CheckCommitGuard (void) {
-  const char* first         = NULL;
-  const char* second        = NULL;
-  int         all_two_phase = 0;
-  int         written       = db2WrittenDatabases (&first, &second, &all_two_phase);
-  const char* hint          = NULL;
+  const char*        first         = NULL;
+  const char*        second        = NULL;
+  int                all_two_phase = 0;
+  int                written       = db2WrittenDatabases (&first, &second, &all_two_phase);
+  const DB2FdwXaAbi* xa            = NULL;
+  const char*        hint          = NULL;
 
   if (written < 2)
     return;
+  xa = all_two_phase ? db2XaCoordinator () : NULL;
+  if (xa != NULL && DB2_FDW_XA_HAS (xa, prepare_transaction)) {
+    int    n     = db2WrittenConnections (NULL, 0);
+    void** conns = palloc (n * sizeof (void*));
+
+    db2WrittenConnections (conns, n);
+    if (xa->prepare_transaction ((void* const*) conns, n) == DB2_FDW_XA_HANDLED) {
+      pfree (conns);
+      return;
+    }
+    pfree (conns);
+  }
   if (!all_two_phase)
-    hint = "Write to one DB2 database per transaction. Setting two_phase_commit to on for every foreign server involved prepares for two-phase commit through db2_fdw_xa.";
+    hint = "Write to one DB2 database per transaction, or set two_phase_commit to on for every foreign server involved and load db2_fdw_xa to commit with two-phase commit.";
   else if (db2XaCoordinator () == NULL)
     hint = "Write to one DB2 database per transaction. two_phase_commit is on, but the db2_fdw_xa extension, which would coordinate the commit, is not loaded.";
   else
-    hint = "Write to one DB2 database per transaction. This release of db2_fdw_xa does not yet commit across DB2 databases with two-phase commit.";
+    hint = "Write to one DB2 database per transaction. The loaded version of db2_fdw_xa does not commit across DB2 databases with two-phase commit.";
   ereport (ERROR, (errcode (ERRCODE_FEATURE_NOT_SUPPORTED)
                   , errmsg ("cannot commit a transaction that modified data in %d DB2 databases", written)
                   , errdetail ("The transaction modified data in DB2 databases \"%s\" and \"%s\". Committing them one after the other could leave one committed and the other rolled back.", first, second)

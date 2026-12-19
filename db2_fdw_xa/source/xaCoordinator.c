@@ -4,7 +4,7 @@
  * Global commit coordinator of db2_fdw_xa, the optional two-phase commit
  * companion extension of db2_fdw (see DISTRIBUTED_TRANSACTIONS.md).
  *
- * It implements ABI 1.1 (DB2FdwXaAbi.h) with DB2's static XA switch
+ * It implements ABI 1.2 (DB2FdwXaAbi.h) with DB2's static XA switch
  * (db2xa_switch_static_std): XA governs the transaction boundaries, while
  * db2_fdw keeps executing SQL through CLI.
  *
@@ -20,13 +20,20 @@
  *   works inside the branch. With two_phase_commit off the connection's SQL
  *   runs as a local transaction outside any branch, and db2_fdw commits it
  *   with SQLEndTran as before.
- * - At pre-commit the branch is ended and committed in one phase
+ * - A transaction that modified data in two or more databases is committed
+ *   with two-phase commit: db2_fdw's commit guard calls prepare_transaction
+ *   at the first pre-commit callback. It writes a durable prepare log
+ *   ($PGDATA/pg_db2_fdw_xact/<gtrid>, with the local transaction id, which
+ *   it forces to be assigned, and a synchronous local commit), then ends and
+ *   prepares each database's branch (xa_end + xa_prepare). After the local
+ *   commit the coordinator's own transaction callback commits every prepared
+ *   branch (xa_commit) and removes the log; failures there are WARNINGs and
+ *   keep the log for recovery (Phase 3). If the local transaction aborts
+ *   instead, the prepared branches are rolled back.
+ * - Otherwise, at pre-commit a branch is ended and committed in one phase
  *   (xa_end + xa_commit TMONEPHASE); db2_fdw is told the connection is
- *   handled, since SQLEndTran is refused inside a branch (SQL0925N). db2_fdw's
- *   commit guard has already refused any transaction that wrote to more than
- *   one database, so one-phase commits never split a transaction. Committing
- *   across databases with two-phase commit is Phase 2.
- * - On abort the branch is ended and rolled back (xa_end + xa_rollback).
+ *   handled, since SQLEndTran is refused inside a branch (SQL0925N).
+ * - On abort a branch is ended and rolled back (xa_end + xa_rollback).
  *
  * Limits of a backend that has the library loaded (accepted, see
  * DISTRIBUTED_TRANSACTIONS.md, "Still open after the prototype"): JWT
@@ -46,14 +53,20 @@
 #include <funcapi.h>
 #include <miscadmin.h>
 #include <access/htup_details.h>
+#include <access/transam.h>
+#include <access/xact.h>
 #include <access/xlog.h>
+#include <storage/fd.h>
 #include <storage/proc.h>
+#include <utils/guc.h>
 #include <utils/memutils.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "DB2FdwXaAbi.h"
 
 PG_MODULE_MAGIC;
 
-#define DB2_FDW_XA_VERSION "0.3.0"
+#define DB2_FDW_XA_VERSION "0.4.0"
 
 /* ---- X/Open XA definitions (the DB2 client ships no xa.h) ---- */
 #define XIDDATASIZE  128
@@ -82,6 +95,7 @@ extern struct xa_switch_t db2xa_switch_static_std;
 #define TMONEPHASE   0x40000000L
 #define XA_OK        0
 #define XA_RDONLY    3
+#define XA_HEURCOM   7
 #define XA_RBBASE    100
 #define XA_RBEND     107
 #define XAER_NOTA    (-4)
@@ -100,13 +114,15 @@ static void xaConnected     (void* branch, const char* dbserver, const char* use
 static void xaDisconnected  (void* branch);
 static int  xaAbortBranch   (void* branch, int is_parallel);
 static void xaBeginTransaction (void* branch, int two_phase_commit);
+static int  xaPrepareTransaction (void* const* branches, int n);
+static void xaXactCallback  (XactEvent event, void* arg);
 
 /* ---- per-backend state ---- */
 
 /* what a resource manager's database does in the current local transaction */
 typedef enum { RM_UNUSED = 0, RM_LOCAL, RM_BRANCH } RmMode;
 /* state of the XA branch of the current local transaction */
-typedef enum { BR_NONE = 0, BR_STARTED, BR_ENDED, BR_DONE } BranchState;
+typedef enum { BR_NONE = 0, BR_STARTED, BR_ENDED, BR_PREPARED, BR_DONE } BranchState;
 
 /* one XA resource manager = one xa_open'ed database */
 typedef struct {
@@ -145,6 +161,17 @@ static uint64 xaOpens            = 0;
 static uint64 xaStarts           = 0;
 static uint64 xaCommits          = 0;
 static uint64 xaRollbacks        = 0;
+static uint64 xaPrepares         = 0;
+
+/* directory of the prepare logs, relative to the data directory */
+#define XA_LOG_DIR "pg_db2_fdw_xact"
+
+/* the prepare log of the current transaction, while it has prepared branches */
+static bool   logPending = false;
+static char   logPath[MAXPGPATH];
+
+/* db2_fdw_xa.inject_failure: for tests only, see _PG_init */
+static char*  injectFailure = NULL;
 
 /* the struct published to db2_fdw, layout owned by DB2FdwXaAbi.h */
 static DB2FdwXaAbi coordinator = {
@@ -159,6 +186,7 @@ static DB2FdwXaAbi coordinator = {
   .disconnected     = xaDisconnected,
   .abort_branch     = xaAbortBranch,
   .begin_transaction = xaBeginTransaction,
+  .prepare_transaction = xaPrepareTransaction,
 };
 
 /* _PG_init
@@ -170,6 +198,27 @@ void _PG_init (void) {
   if (*slot != NULL && *slot != (void*) &coordinator)
     ereport (WARNING, (errmsg ("db2_fdw_xa: replacing a coordinator already registered as \"%s\"", DB2_FDW_XA_RENDEZVOUS)));
   *slot = (void*) &coordinator;
+
+  /* finishes prepared branches after the local commit or abort */
+  RegisterXactCallback (xaXactCallback, NULL);
+
+  DefineCustomStringVariable ("db2_fdw_xa.inject_failure",
+                              "Simulates a failure during two-phase commit (for tests only).",
+                              "\"prepare\": the transaction fails after preparing the first database; "
+                              "\"commit\": after the local commit, the prepared branches are not committed (they stay in doubt).",
+                              &injectFailure, "", PGC_SUSET, GUC_NOT_IN_SAMPLE, NULL, NULL, NULL);
+  #if PG_VERSION_NUM >= 150000
+  MarkGUCPrefixReserved ("db2_fdw_xa");
+  #else
+  EmitWarningsOnPlaceholders ("db2_fdw_xa");
+  #endif
+}
+
+/* injected
+ * Is the test failure "what" requested through db2_fdw_xa.inject_failure?
+ */
+static bool injected (const char* what) {
+  return injectFailure != NULL && strcmp (injectFailure, what) == 0;
 }
 
 /* ---- helpers ---- */
@@ -408,10 +457,12 @@ static void xaBeginTransaction (void* branch, int two_phase_commit) {
     return;
   }
 
-  /* gtrid: system identifier, backend pid, local transaction; bqual: RM */
+  /* gtrid: system identifier, backend start time and pid, local transaction
+   * (unique also across server restarts, where prepared branches survive);
+   * bqual: RM. All databases of one local transaction share the gtrid. */
   memset (&rm->xid, 0, sizeof (XID));
   rm->xid.formatID     = DB2_FDW_XA_FORMAT_ID;
-  rm->xid.gtrid_length = snprintf (rm->xid.data, MAXGTRIDSIZE, "pg-%016llx-%d-%u", (unsigned long long) GetSystemIdentifier (), MyProcPid, (unsigned) rm->lxid);
+  rm->xid.gtrid_length = snprintf (rm->xid.data, MAXGTRIDSIZE, "pg-%016llx-%llx-%d-%u", (unsigned long long) GetSystemIdentifier (), (unsigned long long) MyStartTime, MyProcPid, (unsigned) rm->lxid);
   rm->xid.bqual_length = snprintf (rm->xid.data + rm->xid.gtrid_length, MAXBQUALSIZE, "rm%d", rm->rmid);
   rc = db2xa_switch_static_std.xa_start_entry (&rm->xid, rm->rmid, TMNOFLAGS);
   if (rc != XA_OK)
@@ -438,8 +489,9 @@ static int xaPreCommit (void* branch, int is_parallel) {
     passthroughs++;
     return DB2_FDW_XA_PASSTHROUGH;
   }
-  /* another connection to the same database committed the branch already */
-  if (rm->state == BR_DONE)
+  /* prepared by prepare_transaction (finished after the local commit), or
+   * another connection to the same database committed the branch already */
+  if (rm->state == BR_PREPARED || rm->state == BR_DONE)
     return DB2_FDW_XA_HANDLED;
 
   if (rm->state == BR_STARTED) {
@@ -452,8 +504,8 @@ static int xaPreCommit (void* branch, int is_parallel) {
     }
     rm->state = BR_ENDED;
   }
-  /* db2_fdw's commit guard allows at most one written database, so one
-   * phase never splits a transaction */
+  /* a database read only, or the only one written: one phase never splits
+   * a transaction (two or more written ones went through prepare_transaction) */
   rc = db2xa_switch_static_std.xa_commit_entry (&rm->xid, rm->rmid, TMONEPHASE);
   if (rc != XA_OK && rc != XA_RDONLY) {
     if (rc >= XA_RBBASE && rc <= XA_RBEND)
@@ -489,6 +541,7 @@ static int xaAbortBranch (void* branch, int is_parallel) {
       ereport (WARNING, (errmsg ("db2_fdw_xa could not end the XA branch on database \"%s\": %s", rm->dbserver, xaResult (rc))));
     rm->state = BR_ENDED;
   }
+  /* a prepared branch is rolled back by xaXactCallback */
   if (rm->state == BR_ENDED) {
     rc = db2xa_switch_static_std.xa_rollback_entry (&rm->xid, rm->rmid, TMNOFLAGS);
     if (rc != XA_OK && rc != XAER_NOTA && !(rc >= XA_RBBASE && rc <= XA_RBEND))
@@ -501,6 +554,204 @@ static int xaAbortBranch (void* branch, int is_parallel) {
   return DB2_FDW_XA_HANDLED;
 }
 
+/* ---- two-phase commit ---- */
+
+/* checkLogValue
+ * Values in the prepare log are separated by blanks, one entry per line.
+ */
+static void checkLogValue (const char* what, const char* value) {
+  if (value[0] == '\0' || strpbrk (value, " \t\r\n") != NULL)
+    ereport (ERROR, (errcode (ERRCODE_FEATURE_NOT_SUPPORTED)
+                    , errmsg ("db2_fdw_xa cannot log %s \"%s\" for two-phase commit", what, value)
+                    , errdetail ("The value must be non-empty and contain no white space.")));
+}
+
+/* writePrepareLog
+ * Durably write the prepare log of the current transaction before any
+ * branch is prepared: everything recovery (Phase 3) needs to finish the
+ * branches if the backend or server dies between prepare and commit. Its
+ * outcome is the local transaction's: "xid" committed means commit every
+ * branch, otherwise roll them back.
+ *   db2_fdw_xa prepare log 1
+ *   gtrid <gtrid>
+ *   xid <full local transaction id>
+ *   database <oid>
+ *   role <oid>
+ *   branch <formatID> <bqual> <dbserver> <DB2 user>     (one per database)
+ */
+static void writePrepareLog (XaRm** prm, int n, const char* gtrid) {
+  StringInfoData buf;
+  char           tmpPath[MAXPGPATH];
+  int            fd;
+  int            i;
+  struct stat    st;
+
+  initStringInfo (&buf);
+  appendStringInfo (&buf, "db2_fdw_xa prepare log 1\ngtrid %s\nxid " UINT64_FORMAT "\ndatabase %u\nrole %u\n",
+                    gtrid, U64FromFullTransactionId (GetTopFullTransactionId ()), MyDatabaseId, GetUserId ());
+  for (i = 0; i < n; i++) {
+    checkLogValue ("dbserver", prm[i]->dbserver);
+    checkLogValue ("DB2 user", prm[i]->user[0] != '\0' ? prm[i]->user : "-");
+    appendStringInfo (&buf, "branch %ld %.*s %s %s\n", prm[i]->xid.formatID, (int) prm[i]->xid.bqual_length,
+                      prm[i]->xid.data + prm[i]->xid.gtrid_length, prm[i]->dbserver, prm[i]->user[0] != '\0' ? prm[i]->user : "-");
+  }
+
+  if (stat (XA_LOG_DIR, &st) != 0) {
+    if (MakePGDirectory (XA_LOG_DIR) != 0 && errno != EEXIST)
+      ereport (ERROR, (errcode_for_file_access (), errmsg ("db2_fdw_xa could not create directory \"%s\": %m", XA_LOG_DIR)));
+    fsync_fname (".", true);
+  }
+  snprintf (logPath, MAXPGPATH, "%s/%s", XA_LOG_DIR, gtrid);
+  snprintf (tmpPath, MAXPGPATH, "%s.tmp", logPath);
+  fd = OpenTransientFile (tmpPath, O_CREAT | O_TRUNC | O_WRONLY | PG_BINARY);
+  if (fd < 0)
+    ereport (ERROR, (errcode_for_file_access (), errmsg ("db2_fdw_xa could not create file \"%s\": %m", tmpPath)));
+  errno = 0;
+  if (write (fd, buf.data, buf.len) != buf.len || pg_fsync (fd) != 0) {
+    int save_errno = errno ? errno : ENOSPC;
+
+    CloseTransientFile (fd);
+    unlink (tmpPath);
+    errno = save_errno;
+    ereport (ERROR, (errcode_for_file_access (), errmsg ("db2_fdw_xa could not write file \"%s\": %m", tmpPath)));
+  }
+  CloseTransientFile (fd);
+  pfree (buf.data);
+  /* rename and fsync the directory, or fail */
+  if (durable_rename (tmpPath, logPath, ERROR) != 0)
+    ereport (ERROR, (errcode_for_file_access (), errmsg ("db2_fdw_xa could not rename file \"%s\": %m", tmpPath)));
+  logPending = true;
+}
+
+/* xaPrepareTransaction
+ * Phase one of two-phase commit for a transaction that modified data in two
+ * or more databases (ABI 1.2, called by db2_fdw's commit guard): write the
+ * prepare log, then end and prepare the branch of every database written.
+ * A database that turns out read-only (XA_RDONLY) needs no commit. Any
+ * failure raises an ERROR; the abort then rolls back what was prepared.
+ */
+static int xaPrepareTransaction (void* const* branches, int n) {
+  XaRm**    prm   = palloc (n * sizeof (XaRm*));
+  int       nprm  = 0;
+  int       i;
+  int       j;
+  char      gtrid[MAXGTRIDSIZE + 1];
+
+  if (IsInParallelMode ())
+    ereport (ERROR, (errcode (ERRCODE_FEATURE_NOT_SUPPORTED)
+                    , errmsg ("db2_fdw_xa cannot run two-phase commit in parallel mode")));
+  /* the databases written, each once */
+  for (i = 0; i < n; i++) {
+    XaRm* rm = rmOfBranch (branches[i]);
+
+    if (rm == NULL)
+      return DB2_FDW_XA_PASSTHROUGH;
+    rmSync (rm);
+    if (rm->mode != RM_BRANCH || rm->state != BR_STARTED)
+      return DB2_FDW_XA_PASSTHROUGH;
+    for (j = 0; j < nprm && prm[j] != rm; j++)
+      ;
+    if (j == nprm)
+      prm[nprm++] = rm;
+  }
+  if (nprm < 2)
+    return DB2_FDW_XA_PASSTHROUGH;
+
+  /* the local commit decides the outcome: it needs a transaction id, and its
+   * commit record must be flushed before any branch is committed */
+  (void) GetTopFullTransactionId ();
+  ForceSyncCommit ();
+  memcpy (gtrid, prm[0]->xid.data, prm[0]->xid.gtrid_length);
+  gtrid[prm[0]->xid.gtrid_length] = '\0';
+  writePrepareLog (prm, nprm, gtrid);
+
+  for (i = 0; i < nprm; i++) {
+    XaRm* rm = prm[i];
+    int   rc;
+
+    if (i == 1 && injected ("prepare"))
+      ereport (ERROR, (errcode (ERRCODE_TRANSACTION_ROLLBACK)
+                      , errmsg ("db2_fdw_xa could not prepare the XA branch on database \"%s\": injected failure", rm->dbserver)));
+    rc = db2xa_switch_static_std.xa_end_entry (&rm->xid, rm->rmid, TMSUCCESS);
+    if (rc != XA_OK) {
+      rm->state = (rc >= XA_RBBASE && rc <= XA_RBEND) ? BR_DONE : BR_ENDED;
+      ereport (ERROR, (errcode (ERRCODE_TRANSACTION_ROLLBACK)
+                      , errmsg ("db2_fdw_xa could not end the XA branch on database \"%s\": %s", rm->dbserver, xaResult (rc))));
+    }
+    rm->state = BR_ENDED;
+    rc = db2xa_switch_static_std.xa_prepare_entry (&rm->xid, rm->rmid, TMNOFLAGS);
+    if (rc == XA_RDONLY) {
+      rm->state = BR_DONE;
+      continue;
+    }
+    if (rc != XA_OK) {
+      if (rc >= XA_RBBASE && rc <= XA_RBEND)
+        rm->state = BR_DONE;
+      ereport (ERROR, (errcode (ERRCODE_TRANSACTION_ROLLBACK)
+                      , errmsg ("db2_fdw_xa could not prepare the XA branch on database \"%s\": %s", rm->dbserver, xaResult (rc))));
+    }
+    xaPrepares++;
+    rm->state = BR_PREPARED;
+  }
+  pfree (prm);
+  return DB2_FDW_XA_HANDLED;
+}
+
+/* xaXactCallback
+ * Phase two: after the local commit, commit every prepared branch; after an
+ * abort, roll them back. The local transaction is already decided here, so
+ * failures are WARNINGs and keep the prepare log for recovery (Phase 3).
+ */
+static void xaXactCallback (XactEvent event, void* arg) {
+  bool commit = false;
+  bool clean  = true;
+  int  i;
+
+  if (event == XACT_EVENT_COMMIT || event == XACT_EVENT_PARALLEL_COMMIT)
+    commit = true;
+  else if (event != XACT_EVENT_ABORT && event != XACT_EVENT_PARALLEL_ABORT)
+    return;
+  if (!logPending)
+    return;
+  for (i = 0; i < nrms; i++) {
+    XaRm* rm = &rms[i];
+    int   rc;
+
+    if (rm->state != BR_PREPARED)
+      continue;
+    if (commit) {
+      if (injected ("commit")) {
+        ereport (WARNING, (errmsg ("db2_fdw_xa did not commit the prepared XA branch on database \"%s\": injected failure", rm->dbserver)
+                          , errdetail ("The branch stays prepared; prepare log \"%s\".", logPath)));
+        clean = false;
+        rm->state = BR_DONE;
+        continue;
+      }
+      rc = db2xa_switch_static_std.xa_commit_entry (&rm->xid, rm->rmid, TMNOFLAGS);
+      if (rc == XA_OK || rc == XA_HEURCOM)
+        xaCommits++;
+      else {
+        ereport (WARNING, (errmsg ("db2_fdw_xa could not commit the prepared XA branch on database \"%s\": %s", rm->dbserver, xaResult (rc))
+                          , errdetail ("The local transaction committed; the branch stays prepared until it is committed. Prepare log \"%s\".", logPath)));
+        clean = false;
+      }
+    } else {
+      rc = db2xa_switch_static_std.xa_rollback_entry (&rm->xid, rm->rmid, TMNOFLAGS);
+      if (rc == XA_OK || rc == XAER_NOTA || (rc >= XA_RBBASE && rc <= XA_RBEND))
+        xaRollbacks++;
+      else {
+        ereport (WARNING, (errmsg ("db2_fdw_xa could not roll back the prepared XA branch on database \"%s\": %s", rm->dbserver, xaResult (rc))
+                          , errdetail ("The local transaction aborted; the branch stays prepared until it is rolled back. Prepare log \"%s\".", logPath)));
+        clean = false;
+      }
+    }
+    rm->state = BR_DONE;
+  }
+  if (clean && unlink (logPath) != 0 && errno != ENOENT)
+    ereport (WARNING, (errcode_for_file_access (), errmsg ("db2_fdw_xa could not remove file \"%s\": %m", logPath)));
+  logPending = false;
+}
+
 /* ---- SQL functions ---- */
 
 /* db2_fdw_xa_stats
@@ -509,8 +760,8 @@ static int xaAbortBranch (void* branch, int is_parallel) {
  */
 Datum db2_fdw_xa_stats (PG_FUNCTION_ARGS) {
   TupleDesc tupdesc;
-  Datum     values[12];
-  bool      nulls[12];
+  Datum     values[13];
+  bool      nulls[13];
 
   memset (nulls, 0, sizeof (nulls));
   if (get_call_result_type (fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
@@ -528,7 +779,8 @@ Datum db2_fdw_xa_stats (PG_FUNCTION_ARGS) {
   values[9]  = Int64GetDatum ((int64) xaStarts);
   values[10] = Int64GetDatum ((int64) xaCommits);
   values[11] = Int64GetDatum ((int64) xaRollbacks);
-  /* an older SQL definition (0.2.0) declares the first 8 columns only */
+  values[12] = Int64GetDatum ((int64) xaPrepares);
+  /* an older SQL definition declares fewer columns; the extra values are ignored */
   PG_RETURN_DATUM (HeapTupleGetDatum (heap_form_tuple (tupdesc, values, nulls)));
 }
 
@@ -548,5 +800,6 @@ Datum db2_fdw_xa_reset_stats (PG_FUNCTION_ARGS) {
   xaStarts           = 0;
   xaCommits          = 0;
   xaRollbacks        = 0;
+  xaPrepares         = 0;
   PG_RETURN_VOID ();
 }

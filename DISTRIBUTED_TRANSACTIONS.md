@@ -1,8 +1,9 @@
 # Distributed Transactions (Two-Phase Commit) — Design Plan
 
-Status: **Phase 0 done, Phase 1 done** (ABI 1.1, `two_phase_commit`
-option, commit guard and XA branch wrapper; see "Rollout phases");
-Phases 2–4 not implemented. This document plans the work needed for
+Status: **Phases 0–2 done** (ABI 1.2, `two_phase_commit` option, commit
+guard, XA branch wrapper, two-phase commit across databases with a durable
+prepare log; see "Rollout phases"); Phase 3 (crash recovery) and Phase 4 not
+implemented. This document plans the work needed for
 db2_fdw to keep multiple DB2 connections consistent when one PostgreSQL
 transaction spans several `db2_fdw` foreign servers (or several user mappings
 against the same server).
@@ -266,13 +267,13 @@ only change is the one `find_rendezvous_variable` lookup described under
 1. **Global commit coordinator** (`db2_fdw_xa`'s own source, e.g.
    `xaCoordinator.c`) Runs from inside db2_fdw's existing
    `XACT_EVENT_PRE_COMMIT` handler once db2_fdw has found it via the
-   rendezvous lookup — it does not register its own `XactCallback`, since
-   db2_fdw's connection cache (`rootenvEntry->connlist`) is the source of
-   truth for which `DB2ConnEntry`s participated. The struct handed back
-   through the rendezvous variable therefore needs a way for the coordinator
-   to iterate those connections without linking against db2_fdw's internal
-   headers — e.g. db2_fdw passes its own connection list through the call
-   rather than the coordinator reaching in on its own.
+   rendezvous lookup. db2_fdw's connection cache (`rootenvEntry->connlist`)
+   is the source of truth for which `DB2ConnEntry`s participated, so db2_fdw
+   passes the connections that wrote through the call (ABI 1.2
+   `prepare_transaction(branches, n)`) rather than the coordinator reaching
+   in on its own. The coordinator registers its own `XactCallback` only to
+   finish prepared branches after the local commit or abort: by then db2_fdw
+   has already forgotten those connections' transactions.
 
    **Participation is decided by a new per-connection write flag, not by
    `xact_level`.** Checked against the current code: `xact_level`
@@ -383,43 +384,52 @@ only change is the one `find_rendezvous_variable` lookup described under
    simple mapping — much simpler than the multi-threaded TP-monitor case
    DB2's XA support is normally built for.
 
-3. **Durable prepare log** (`db2_fdw_xa`'s own `xactLog.c`, on-disk directory
-   `$PGDATA/pg_db2_fdw_xact/`, modeled on how core's own
-   `$PGDATA/pg_twophase/` is written and fsynced)
-   - At `PRE_COMMIT`, before any `xa_prepare`, write one file named by the
-     local `gtrid` listing every branch about to be prepared; fsync the file
-     and its directory (durable-rename pattern, same idea as
-     `RecreateTwoPhaseFile`).
-   - Call `xa_prepare` on each branch. On any failure: `xa_rollback` every
-     branch already prepared, delete the log file, `ereport(ERROR, ...)` so
-     PostgreSQL aborts the local transaction normally (driving
-     `XACT_EVENT_ABORT`, which today's rollback path already handles for any
-     other connections).
+3. **Durable prepare log** (implemented in `xaCoordinator.c`, on-disk
+   directory `$PGDATA/pg_db2_fdw_xact/`, one file per transaction named by
+   its `gtrid`)
+   - At `PRE_COMMIT`, before any `xa_prepare`, force the local transaction
+     to have a transaction id (`GetTopFullTransactionId()`) and a synchronous
+     commit (`ForceSyncCommit()`), then write one file listing that full
+     transaction id, the database and role, and every branch about to be
+     prepared (`formatID`, `bqual`, `dbserver`, DB2 user); write it as
+     `<gtrid>.tmp`, fsync, and `durable_rename()` it into place.
+   - Call `xa_end` + `xa_prepare` on each branch. On any failure: raise an
+     `ERROR`, so PostgreSQL aborts the local transaction normally; the abort
+     rolls back every branch, prepared or not, and deletes the log file.
    - If every branch prepares, return normally from `PRE_COMMIT`. PostgreSQL
-     now writes its own local commit WAL record — from this instant on, the
-     transaction *is* committed, so the log's mere existence means "must
-     finish committing," never "may still roll back." Deciding once at
-     `PRE_COMMIT` and letting the local WAL commit be the tie-breaker is the
-     standard way to bolt 2PC onto a system whose own commit is already
-     authoritative.
-   - At `XACT_EVENT_COMMIT`, `xa_commit` every logged branch, then delete the
-     log file. Errors here must be logged, not raised — the local transaction
-     is already committed, and `xa_commit` on an already-prepared branch is
-     safe to retry.
+     now writes its own local commit WAL record (flushed, because of
+     `ForceSyncCommit()`): **the local transaction's outcome is the
+     transaction's outcome.**
+   - At `XACT_EVENT_COMMIT` (the coordinator's own `XactCallback`),
+     `xa_commit` every prepared branch, then delete the log file. Errors here
+     are logged as `WARNING`, not raised (the local transaction is already
+     committed), and keep the log file for recovery.
 
-4. **Crash / in-doubt recovery** (`db2_fdw_xa`'s own `xactRecovery.c`, needs a
-   `BackgroundWorker`). Because this lives entirely in the companion
-   extension, db2_fdw itself never needs `shared_preload_libraries` or a
-   bgworker — only installs that opt into `db2_fdw_xa` take on that
-   requirement.
-   - On `_PG_init`, scan `$PGDATA/pg_db2_fdw_xact/` for leftover log files.
-     Because a file only exists *after* the local-commit decision point above,
-     every leftover file means "finish committing" — recovery never decides to
-     roll back.
-   - A background worker resolves each leftover entry: `xa_open` the branch,
-     `xa_recover` to confirm DB2 still holds it prepared (DB2 may already have
-     resolved it via its own crash recovery), `xa_commit` if still prepared,
-     then delete the log file.
+   **Correction to an earlier draft**, which said the log's existence alone
+   means "must finish committing" and that recovery never rolls back. That
+   is wrong for one window: a crash after the log is written (or after some
+   branches are prepared) but before the local commit record is flushed
+   leaves a log whose local transaction aborted. Committing its branches
+   would commit in DB2 what PostgreSQL rolled back. Hence the log records
+   the local transaction id, and its status decides: committed → commit
+   every branch; aborted, or neither (in progress at a crash, i.e.
+   aborted) → roll them back. Forcing the transaction id also guarantees a
+   commit record exists even if the transaction changed nothing locally.
+
+4. **Crash / in-doubt recovery** (Phase 3; `db2_fdw_xa`'s own
+   `xactRecovery.c`, needs a `BackgroundWorker`). Because this lives
+   entirely in the companion extension, db2_fdw itself never needs
+   `shared_preload_libraries` or a bgworker — only installs that opt into
+   `db2_fdw_xa` take on that requirement.
+   - On `_PG_init`, scan `$PGDATA/pg_db2_fdw_xact/` for leftover log files
+     (and `*.tmp` files, which never got a branch prepared: delete them).
+   - A background worker resolves each leftover entry: look up the logged
+     transaction id's status (`TransactionIdDidCommit()`), connect to the
+     logged database to read the user mapping for the branch's `dbserver`
+     and DB2 user, `xa_open` the database, `xa_recover` to find our XIDs
+     (by `formatID` and `gtrid`), then `xa_commit` or `xa_rollback` them as
+     the local outcome says, and delete the log file. A branch `xa_recover`
+     no longer lists (`XAER_NOTA` / read-only / resolved by DB2) is done.
 
 ### Sequence (transaction touching two db2_fdw servers)
 
@@ -435,7 +445,7 @@ COMMIT
     xa_prepare(A) ------> OK
     xa_prepare(B) ------------------------------->  OK
   (PostgreSQL's local WAL commit happens here)
-  COMMIT (coordinator):
+  COMMIT (coordinator's own XactCallback):
     xa_commit(A) -------> OK
     xa_commit(B) --------------------------------> OK
     delete prepare-log
@@ -722,12 +732,49 @@ try to work around them.
      `off` server alongside, guard, mode mismatch, early connection,
      reconnect); `tc037` and `tc042` now load the companion before their
      first connection or reconnect after loading it.
-   - **Next: Phase 2.**
+   - Phase 1 complete; Phase 2 below.
 3. **Phase 2 — real 2PC for the ≥2-connection case (in `db2_fdw_xa`)**, using
    the prepare/commit log. Needs a soak-test procedure that kills DB2
    connectivity to one server between prepare and commit (hard to script
    against a live DB2/pg_regress; document a manual procedure, and consider
    a mock XA switch for a unit-style test).
+
+   **Phase 2 result (done, ABI 1.2, `db2_fdw_xa` 0.4.0).** db2_fdw's commit
+   guard hands a transaction that wrote to two or more databases, all
+   through servers with `two_phase_commit` on, to the coordinator's new
+   `prepare_transaction` hook instead of refusing it (a provider without the
+   hook, or one returning `PASSTHROUGH`, still gets the ERROR). The
+   coordinator implements "Durable prepare log" above: transaction id and
+   synchronous commit forced, log written durably, `xa_end` + `xa_prepare`
+   per database (`XA_RDONLY` needs no commit), then `xa_commit` (`TMNOFLAGS`)
+   from its own `XactCallback` after the local commit, or `xa_rollback`
+   after an abort. Transactions writing to one database keep the one-phase
+   path. The `gtrid` now includes the backend start time
+   (`pg-<system id>-<start time>-<pid>-<lxid>`), so it stays unique across
+   server restarts, which prepared branches survive. `db2_fdw_xa_stats()`
+   gained `xa_prepares`.
+   Failure injection replaces the mock switch: the superuser setting
+   `db2_fdw_xa.inject_failure` (`prepare`: the second database's prepare
+   fails after the first one prepared; `commit`: after the local commit no
+   branch is committed). Covered by `tc044` (commit with a local insert,
+   rollback, error, injected prepare failure, one-phase case; it checks the
+   log directory is empty afterwards). `tc042` lost its "coordinator loaded"
+   case, which now commits.
+   **Manual procedure for a branch left in doubt** (verified on PG19 with
+   `inject_failure = 'commit'`, standing in for DB2 becoming unreachable
+   after the local commit): each database logs a `WARNING` naming the
+   prepare log; the log file stays, and so do the prepared branches. Readers
+   are not blocked (they see the old values); writers to the same rows wait.
+   `pg_xact_status('<xid from the log>')` shows `committed`. Committing each
+   branch in a separate process with `xa_open` + `xa_recover` + `xa_commit`
+   (`xaspike static_std crash2` with `XAP_DB=<database>`, run in the DB2
+   instance environment of the PostgreSQL server, there `DB2INSTANCE=postgres`)
+   made the values visible in both databases; then the log file was
+   removed by hand. DB2's own `LIST INDOUBT TRANSACTIONS` is the equivalent
+   tool on the DB2 server. Phase 3 automates this.
+   **Not covered yet:** a crash between prepare and the local commit (needs
+   Phase 3's resolver to decide by the logged transaction id); a crash after
+   the local commit is the same case as the manual procedure.
 4. **Phase 3 — crash recovery worker (in `db2_fdw_xa`).** Test via `pg_ctl
    stop -m immediate` (or `kill -9` of the backend) between prepare and
    commit, then verify on restart that DB2 shows the branch committed on
