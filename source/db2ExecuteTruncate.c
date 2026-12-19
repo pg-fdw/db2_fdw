@@ -14,6 +14,15 @@ extern HdlEntry*    db2AllocStmtHdl      (SQLSMALLINT type, DB2ConnEntry* connp,
 
 /** internal prototypes */
 int                 db2ExecuteTruncate   (DB2Session* session, const char* query);
+int                 db2SessionWrote      (DB2Session* session);
+
+/* db2SessionWrote
+ * Nonzero if the open remote transaction of the session's connection has
+ * modified data, which a commit before TRUNCATE ... IMMEDIATE would make permanent.
+ */
+int db2SessionWrote (DB2Session* session) {
+  return session->connp->xact_level > 0 && session->connp->wrote;
+}
 
 /* db2ExecuteTruncate */
 int db2ExecuteTruncate   (DB2Session* session, const char* query) {
@@ -22,9 +31,10 @@ int db2ExecuteTruncate   (DB2Session* session, const char* query) {
   int         rowcount     = 0;
   
   db2Entry1("(DB2Session: %x, query: %s)",session,query);
-  /* TRUNCATE modifies data: count this connection as written (see db2MarkWrite) */
-  session->connp->wrote = 1;
-
+  /* TRUNCATE ... IMMEDIATE must be the first statement of a unit of work.
+   * db2ExecForeignTruncate() has made sure the unit of work holds no changes,
+   * so this commit ends only reads.
+   */
   rc = SQLEndTran(SQL_HANDLE_DBC, session->connp->hdbc, SQL_COMMIT);
   rc = db2CheckErr(rc, session->connp->hdbc, SQL_HANDLE_DBC, __LINE__, __FILE__);
   if (rc  != SQL_SUCCESS) {
@@ -39,6 +49,16 @@ int db2ExecuteTruncate   (DB2Session* session, const char* query) {
   }
 
   db2Debug2("rowcount_val: %lld", rowcount_val);
+  /* The truncation cannot be undone anyway: commit it, so the unit of work
+   * holds no lock and no change that a later COMMIT or ROLLBACK, or the commit
+   * guard, would have to account for.
+   */
+  rc = SQLEndTran(SQL_HANDLE_DBC, session->connp->hdbc, SQL_COMMIT);
+  rc = db2CheckErr(rc, session->connp->hdbc, SQL_HANDLE_DBC, __LINE__, __FILE__);
+  if (rc  != SQL_SUCCESS) {
+    db2Error_d (FDW_UNABLE_TO_CREATE_EXECUTION, "error committing transaction: SQLEndTran failed", db2Message);
+  }
+
   rowcount = (int) rowcount_val;
   db2Exit1(": %d",rowcount);
   return rowcount;

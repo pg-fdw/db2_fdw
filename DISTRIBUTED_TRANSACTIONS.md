@@ -703,8 +703,7 @@ try to work around them.
      on its own until the guard and the XA path exist.
    - **`wrote` flag and commit guard (done).** `DB2ConnEntry.wrote` is set
      by every write path before it executes (`db2MarkWrite()` from INSERT,
-     batch INSERT, UPDATE, DELETE and the direct-modify path; TRUNCATE sets
-     it in `db2ExecuteTruncate()`) and cleared with `xact_level` when the
+     batch INSERT, UPDATE, DELETE and the direct-modify path) and cleared with `xact_level` when the
      remote transaction ends. A statement counts even if it changed no rows
      or was rolled back to a savepoint (errs on the safe side). The guard
      (`db2CheckCommitGuard()` in `source/db2Callbacks.c`) runs once per
@@ -727,9 +726,12 @@ try to work around them.
      "Modifying foreign data" documents the rule.
      Found on the way: a failed connect leaked its CLI connection handle, so
      the next `DB2_close_connections()` failed with CLI0125E (fixed in
-     `db2AllocConnHdl()`); and TRUNCATE crashes for tables with column
-     options and commits pending work first (KNOWN_BUGS.md KB-002, not
-     fixed: it conflicts with XA branches, where `SQLEndTran` is refused).
+     `db2AllocConnHdl()`); and TRUNCATE crashed for tables with column
+     options and committed pending work first (KB-002, since fixed:
+     `db2ExecForeignTruncate()` refuses TRUNCATE when the connection has
+     `wrote` set, inside a subtransaction, and on a `two_phase_commit`
+     server, and DB2 commits the truncation at once, so it never counts as
+     a write; covered by `tc049`).
    - **XA branch wrapper (done, `db2_fdw_xa` 0.3.0).** The coordinator
      links the static switch `db2xa_switch_static_std` and keeps one resource
      manager (RM) per database (`dbserver` compared case-insensitively,
