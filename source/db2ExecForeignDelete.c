@@ -6,10 +6,10 @@
 #include "DB2FdwState.h"
 
 /** external variables */
-extern bool     dml_in_transaction;
 extern regproc* output_funcs;
 
 /** external prototypes */
+extern void            db2MarkWrite              (DB2Session* session);
 extern int             db2ExecuteQuery           (DB2Session* session, ParamDesc* paramList);
 extern int          db2FetchNext              (DB2Session* session, DB2ResultColumn* resultList);
 extern void         db2CloseCursor            (DB2Session* session);
@@ -35,7 +35,7 @@ TupleTableSlot* db2ExecForeignDelete (EState* estate, ResultRelInfo* rinfo, Tupl
   db2Debug2("relid: %d", RelationGetRelid (rinfo->ri_RelationDesc));
 
   ++fdw_state->rowcount;
-  dml_in_transaction = true;
+  db2MarkWrite (fdw_state->session);
 
   MemoryContextReset (fdw_state->temp_cxt);
   oldcontext = MemoryContextSwitchTo (fdw_state->temp_cxt);

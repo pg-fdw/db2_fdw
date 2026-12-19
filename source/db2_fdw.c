@@ -45,7 +45,6 @@ extern PGDLLEXPORT void _PG_init (void);
 
 /** "true" if DB2 data have been modified in the current transaction.
  */
-bool dml_in_transaction = false;
 
 /** Valid options for db2xa_fdw.
  */
@@ -88,6 +87,7 @@ regproc* output_funcs;
 extern bool             optionIsTrue               (const char* value);
 extern DB2Session*      db2GetSession              (const char* connectstring, char* user, char* password, char* jwt_token, int two_phase_commit, int curlevel);
 extern void             db2CloseConnections        (void);
+extern int              db2OpenTransactions       (void);
 extern void             db2ClientVersion           (DB2Session* session, char* version);
 extern void             db2ServerVersion           (DB2Session* session, char* version);
 extern void             db2GetForeignRelSize       (PlannerInfo* root, RelOptInfo* baserel, Oid foreigntableid);
@@ -370,11 +370,13 @@ PGDLLEXPORT Datum db2_fdw_validator (PG_FUNCTION_ARGS) {
  * Close all open DB2 connections.
  */
 PGDLLEXPORT Datum db2_close_connections (PG_FUNCTION_ARGS) {
-  if (dml_in_transaction)
+  /* closing a connection frees it: never while the current transaction still uses one
+   * (its commit or rollback, and the db2_fdw_xa coordinator, still refer to it) */
+  if (db2OpenTransactions () > 0)
     ereport ( ERROR
             , ( errcode (ERRCODE_ACTIVE_SQL_TRANSACTION)
               , errmsg ("connections with an active transaction cannot be closed")
-              , errhint ("The transaction that modified DB2 data must be closed first.")
+              , errhint ("Commit or roll back the transaction that used DB2 foreign tables first.")
               )
             );
   elog (DEBUG1, "db2_fdw: close all DB2 connections");

@@ -1,3 +1,4 @@
+#include <strings.h>
 #include "db2_fdw.h"
 
 /** external variables */
@@ -12,6 +13,9 @@ extern void      db2FreeStmtHdl       (HdlEntry* handlep, DB2ConnEntry* connp);
 void             db2EndTransaction    (void* arg, int is_commit, int noerror);
 void             db2ForgetTransaction (void* arg);
 int              db2HasOpenTransaction(void* arg);
+void             db2MarkWrite         (DB2Session* session);
+int              db2OpenTransactions  (void);
+int              db2WrittenDatabases  (const char** first, const char** second, int* all_two_phase);
 static void      db2FinishTransaction (void* arg, int action, int noerror);
 
 /* actions of db2FinishTransaction */
@@ -29,6 +33,73 @@ static void      db2FinishTransaction (void* arg, int action, int noerror);
  */
 int db2HasOpenTransaction (void* arg) {
   return arg != NULL && ((DB2ConnEntry*) arg)->xact_level > 0;
+}
+
+/* db2MarkWrite
+ * Record that the open remote transaction of the session's connection
+ * modified data. Called by every write path before it executes; the commit
+ * guard and the db2_fdw_xa coordinator count only connections that wrote.
+ * The flag is cleared when the remote transaction ends. A write rolled back
+ * to a savepoint still counts, which errs on the safe side.
+ */
+void db2MarkWrite (DB2Session* session) {
+  if (session != NULL && session->connp != NULL)
+    session->connp->wrote = 1;
+}
+
+/* db2OpenTransactions
+ * Returns the number of cached connections with an open remote transaction.
+ */
+int db2OpenTransactions (void) {
+  DB2ConnEntry* connp = NULL;
+  int           count = 0;
+
+  if (rootenvEntry != NULL)
+    for (connp = rootenvEntry->connlist; connp != NULL; connp = connp->right)
+      if (connp->xact_level > 0)
+        ++count;
+  return count;
+}
+
+/* db2WrittenDatabases
+ * Returns the number of distinct DB2 databases the open remote transactions
+ * wrote to. Connections count per database, not per connection: foreign
+ * servers reaching the same database (the same dbserver, compared without
+ * regard to case like DB2 catalog aliases, possibly with different users)
+ * share one XA resource manager and branch. A database reached through two
+ * different dbserver strings counts twice, which errs on the safe side.
+ * "first" and "second" receive the dbserver of the first two databases
+ * found (or NULL), "all_two_phase" whether every writing connection began its
+ * transaction with two_phase_commit on.
+ */
+int db2WrittenDatabases (const char** first, const char** second, int* all_two_phase) {
+  DB2ConnEntry* connp = NULL;
+  DB2ConnEntry* prev  = NULL;
+  int           count = 0;
+
+  *first         = NULL;
+  *second        = NULL;
+  *all_two_phase = 1;
+  if (rootenvEntry == NULL)
+    return 0;
+  for (connp = rootenvEntry->connlist; connp != NULL; connp = connp->right) {
+    int seen = 0;
+
+    if (connp->xact_level <= 0 || !connp->wrote)
+      continue;
+    if (!connp->two_phase_commit)
+      *all_two_phase = 0;
+    /* already counted through an earlier connection to the same database? */
+    for (prev = rootenvEntry->connlist; prev != connp && !seen; prev = prev->right)
+      seen = prev->xact_level > 0 && prev->wrote && strcasecmp (prev->srvname, connp->srvname) == 0;
+    if (seen)
+      continue;
+    if (++count == 1)
+      *first = connp->srvname;
+    else if (count == 2)
+      *second = connp->srvname;
+  }
+  return count;
 }
 
 /* db2EndTransaction
@@ -111,6 +182,7 @@ static void db2FinishTransaction (void* arg, int action, int noerror) {
       }
     }
     connp->xact_level = 0;
+    connp->wrote      = 0;
     db2Debug2("connp->xact_level: %d",connp->xact_level);
   }
   db2Exit1();

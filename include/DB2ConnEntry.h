@@ -24,6 +24,7 @@ typedef struct connEntry {
   HdlEntry*           handlelist; // linked list of statement handles
   int                 xact_level; // transaction level 0 = none, 1 = main, else subtransaction
   int                 two_phase_commit; // server option two_phase_commit the open remote transaction was begun with
+  int                 wrote;      // nonzero once the open remote transaction modified data (INSERT/UPDATE/DELETE/TRUNCATE)
   struct connEntry*   left;       // preceeding connection
   struct connEntry*   right;      // following connection
 } DB2ConnEntry;

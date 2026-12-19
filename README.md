@@ -376,7 +376,8 @@ The function `DB2_close_connections()` can be used to close all cached
 DB2 connections.  This can be useful for long-running sessions that don't
 access foreign tables all the time and want to avoid blocking the resources
 needed by an open DB2 connection.
-You cannot call this function inside a transaction that modifies DB2 data.
+You cannot call this function inside a transaction that has used a DB2
+foreign table; commit or roll back the transaction first.
 
 Columns
 -------
@@ -472,6 +473,27 @@ Joins between foreign tables
 Modifying foreign data
 ----------------------
 
+INSERT, UPDATE and DELETE on foreign tables are executed in DB2
+within a remote transaction that db2_fdw commits or rolls back together with
+the local PostgreSQL transaction.  Each DB2 database is reached through its
+own connection, and each connection commits on its own.
+
+A transaction may read from any number of DB2 databases, but it may modify
+data in only one of them.  When a transaction has modified data in two or
+more DB2 databases, db2_fdw refuses to commit it with the error
+`cannot commit a transaction that modified data in 2 DB2 databases`, and the
+whole transaction is rolled back, in DB2 and in PostgreSQL.  Committing the
+databases one after the other could otherwise leave one committed and the
+other rolled back if the second commit failed.  Foreign servers whose
+`dbserver` names the same database (also when spelled in different case, or
+used with different users) count as one database.  A statement counts as
+modifying data even if it changed no rows, and even if it was rolled back to
+a savepoint.
+
+Committing such transactions with two-phase commit is planned through the
+optional `db2_fdw_xa` extension and the `two_phase_commit` server option; see
+`DISTRIBUTED_TRANSACTIONS.md`.  Until then, modify one DB2 database per
+transaction.
 
 EXPLAIN
 -------

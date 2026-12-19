@@ -22,6 +22,8 @@ int db2ExecuteTruncate   (DB2Session* session, const char* query) {
   int         rowcount     = 0;
   
   db2Entry1("(DB2Session: %x, query: %s)",session,query);
+  /* TRUNCATE modifies data: count this connection as written (see db2MarkWrite) */
+  session->connp->wrote = 1;
 
   rc = SQLEndTran(SQL_HANDLE_DBC, session->connp->hdbc, SQL_COMMIT);
   rc = db2CheckErr(rc, session->connp->hdbc, SQL_HANDLE_DBC, __LINE__, __FILE__);
