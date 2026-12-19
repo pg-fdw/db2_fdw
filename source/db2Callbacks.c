@@ -13,6 +13,8 @@ extern void         db2ForgetTransaction      (void* arg);
 extern int          db2HasOpenTransaction     (void* arg);
 extern int          db2WrittenDatabases       (const char** first, const char** second, int* all_two_phase);
 extern int          db2WrittenConnections     (void** conns, int max);
+extern int          db2OpenConnections        (void** conns, int max);
+extern void         db2ConnectionInfo         (void* arg, int* wrote, int* two_phase, const char** dbserver);
 
 /** local prototypes */
 void db2RegisterCallback   (void* arg);
@@ -28,6 +30,7 @@ static const DB2FdwXaAbi* db2XaCoordinator (void);
 static void db2PreCommit   (void* arg, int is_parallel);
 static void db2Abort       (void* arg, int is_parallel);
 static void db2CheckCommitGuard (void);
+static void db2PrePrepare  (void);
 
 /* set once the commit guard ran for the current transaction, see db2CheckCommitGuard */
 static bool commit_guard_done = false;
@@ -114,6 +117,63 @@ static void db2CheckCommitGuard (void) {
                   , errmsg ("cannot commit a transaction that modified data in %d DB2 databases", written)
                   , errdetail ("The transaction modified data in DB2 databases \"%s\" and \"%s\". Committing them one after the other could leave one committed and the other rolled back.", first, second)
                   , errhint ("%s", hint)));
+}
+
+/* db2PrePrepare
+ * A client runs PREPARE TRANSACTION. The local transaction's outcome is then
+ * decided later by COMMIT PREPARED or ROLLBACK PREPARED, possibly in another
+ * session, so DB2 data modified here must stay prepared until then. Only
+ * db2_fdw_xa can do that (client_prepare, ABI 1.3), and only for connections
+ * whose remote transaction began with two_phase_commit on; for any other
+ * modification the only safe answer is an ERROR. Connections that only read
+ * are committed now: there is nothing to keep.
+ *
+ * Runs at the first pre-prepare callback of the transaction and handles all
+ * connections at once, like db2CheckCommitGuard.
+ */
+static void db2PrePrepare (void) {
+  int                n       = db2OpenConnections (NULL, 0);
+  void**             open    = NULL;
+  void**             written = NULL;
+  int                nwritten = 0;
+  const DB2FdwXaAbi* xa      = NULL;
+  int                i;
+
+  if (n == 0)
+    return;
+  open    = palloc (n * sizeof (void*));
+  written = palloc (n * sizeof (void*));
+  db2OpenConnections (open, n);
+  xa = db2XaCoordinator ();
+  for (i = 0; i < n; i++) {
+    int         wrote     = 0;
+    int         two_phase = 0;
+    const char* dbserver  = NULL;
+
+    db2ConnectionInfo (open[i], &wrote, &two_phase, &dbserver);
+    if (!wrote)
+      continue;
+    if (!two_phase)
+      ereport (ERROR, (errcode (ERRCODE_FEATURE_NOT_SUPPORTED)
+                      , errmsg ("cannot prepare a transaction that modified data in DB2 database \"%s\"", dbserver)
+                      , errdetail ("The foreign server used has two_phase_commit off.")
+                      , errhint ("Set two_phase_commit to on for every foreign server the transaction modifies data through, and load db2_fdw_xa.")));
+    if (xa == NULL || !DB2_FDW_XA_HAS (xa, client_prepare))
+      ereport (ERROR, (errcode (ERRCODE_FEATURE_NOT_SUPPORTED)
+                      , errmsg ("cannot prepare a transaction that modified data in DB2 database \"%s\"", dbserver)
+                      , errhint ("%s", xa == NULL ? "two_phase_commit is on, but the db2_fdw_xa extension, which would prepare the DB2 data, is not loaded."
+                                                  : "The loaded version of db2_fdw_xa does not support PREPARE TRANSACTION.")));
+    written[nwritten++] = open[i];
+  }
+  if (nwritten > 0 && xa->client_prepare ((void* const*) written, nwritten) != DB2_FDW_XA_HANDLED)
+    ereport (ERROR, (errcode (ERRCODE_FEATURE_NOT_SUPPORTED)
+                    , errmsg ("cannot prepare a transaction that modified data in DB2")
+                    , errdetail ("The db2_fdw_xa coordinator did not prepare the DB2 data.")));
+  /* the prepared branches are handled; commit what was only read */
+  for (i = 0; i < n; i++)
+    db2PreCommit (open[i], 0);
+  pfree (written);
+  pfree (open);
 }
 
 /* db2PreCommit
@@ -252,7 +312,11 @@ void transactionCallback (XactEvent event, void *arg) {
       db2PreCommit (arg, event == XACT_EVENT_PARALLEL_PRE_COMMIT);
     break;
     case XACT_EVENT_PRE_PREPARE:
-      ereport (ERROR, (errcode (ERRCODE_FDW_UNABLE_TO_CREATE_EXECUTION), errmsg ("cannot prepare a transaction that used remote tables")));
+      /* PREPARE TRANSACTION: once for all connections, see db2PrePrepare */
+      if (!commit_guard_done) {
+        commit_guard_done = true;
+        db2PrePrepare ();
+      }
     break;
     case XACT_EVENT_COMMIT:
     case XACT_EVENT_PREPARE:

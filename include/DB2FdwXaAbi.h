@@ -41,10 +41,10 @@
 
 #define DB2_FDW_XA_ABI_MAGIC   0x44325841u   /* 'D2XA'                          */
 #define DB2_FDW_XA_ABI_MAJOR   1             /* bump on ANY incompatible change */
-#define DB2_FDW_XA_ABI_MINOR   2             /* bump on additive-only change    */
+#define DB2_FDW_XA_ABI_MINOR   3             /* bump on additive-only change    */
 
-/* return values of pre_commit (ABI 1.0), abort_branch (ABI 1.1) and
- * prepare_transaction (ABI 1.2) */
+/* return values of pre_commit (ABI 1.0), abort_branch (ABI 1.1),
+ * prepare_transaction (ABI 1.2) and client_prepare (ABI 1.3) */
 #define DB2_FDW_XA_PASSTHROUGH 0  /* coordinator did nothing: db2_fdw ends the branch itself (SQLEndTran) */
 #define DB2_FDW_XA_HANDLED     1  /* ABI 1.1: coordinator ended the branch (e.g. xa_end + xa_commit);
                                    * db2_fdw must not call SQLEndTran, only reset its own state */
@@ -135,6 +135,25 @@ typedef struct DB2FdwXaAbi {
    * May ereport(ERROR) to abort the local transaction (e.g. a failed
    * xa_prepare); the prepared branches are rolled back. */
   int         (*prepare_transaction)(void* const* branches, int n);
+
+  /* --- ABI 1.3 --- */
+
+  /* Called by db2_fdw once per transaction at XACT_EVENT_PRE_PREPARE, i.e.
+   * when a client runs PREPARE TRANSACTION, when the transaction modified
+   * data in at least one DB2 database and every connection that modified
+   * data began its remote transaction with two_phase_commit on.
+   *   branches  the connections that modified data
+   *   n         number of entries in branches (at least 1)
+   * The provider prepares the branch of every database written (durable log,
+   * xa_prepare, also for a single database) and returns DB2_FDW_XA_HANDLED;
+   * the branches then stay prepared after the local PREPARE TRANSACTION and
+   * are finished when COMMIT PREPARED or ROLLBACK PREPARED decides the local
+   * transaction, possibly in another session or after a restart. db2_fdw
+   * afterwards calls pre_commit for every connection with an open remote
+   * transaction; it returns DB2_FDW_XA_HANDLED for the prepared ones. Any
+   * other result means the provider did nothing: db2_fdw then refuses to
+   * prepare. May ereport(ERROR); the prepared branches are rolled back. */
+  int         (*client_prepare)(void* const* branches, int n);
 
   /* later minor versions append new fields here, never earlier */
 } DB2FdwXaAbi;

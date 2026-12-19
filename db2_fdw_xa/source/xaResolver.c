@@ -48,6 +48,7 @@
 #include <utils/snapmgr.h>
 #include <utils/timestamp.h>
 #include <utils/tuplestore.h>
+#include <utils/xid8.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include "xa.h"
@@ -55,6 +56,7 @@
 PG_FUNCTION_INFO_V1(db2_fdw_xa_prepare_logs);
 PG_FUNCTION_INFO_V1(db2_fdw_xa_resolve_now);
 PG_FUNCTION_INFO_V1(db2_fdw_xa_forget);
+PG_FUNCTION_INFO_V1(db2_fdw_xa_xact_status);
 PGDLLEXPORT void db2_fdw_xa_launcher_main (Datum arg);
 PGDLLEXPORT void db2_fdw_xa_resolver_main (Datum arg);
 
@@ -262,6 +264,21 @@ static bool runResolver (Oid dboid) {
     ResetLatch (MyLatch);
   }
   return true;
+}
+
+/* xaHasLogs
+ * Is there a prepare log for the database?
+ */
+bool xaHasLogs (Oid dboid) {
+  return list_member_oid (logDatabases (), dboid);
+}
+
+/* xaResolveDatabase
+ * Run the resolver for one database and wait until it is done. Returns
+ * false if no worker slot was free.
+ */
+bool xaResolveDatabase (Oid dboid) {
+  return runResolver (dboid);
 }
 
 /* db2_fdw_xa_launcher_main
@@ -616,4 +633,25 @@ Datum db2_fdw_xa_forget (PG_FUNCTION_ARGS) {
   ereport (WARNING, (errmsg ("db2_fdw_xa forgot prepare log \"%s\" without resolving its XA branches", gtrid)
                     , errdetail ("Branches still prepared in DB2 must be resolved there, e.g. with LIST INDOUBT TRANSACTIONS.")));
   PG_RETURN_BOOL (true);
+}
+
+/* db2_fdw_xa_xact_status
+ * Outcome of the local transaction of a prepare log, for db2_fdw_xa_in_doubt():
+ * pg_xact_status(), or "in the future" for an id not yet assigned (where
+ * pg_xact_status() raises an ERROR), like the resolver decides.
+ */
+Datum db2_fdw_xa_xact_status (PG_FUNCTION_ARGS) {
+  uint64 xid = (uint64) PG_GETARG_INT64 (0);
+  LOCAL_FCINFO (status, 1);
+  Datum  result;
+
+  if (xid >= U64FromFullTransactionId (ReadNextFullTransactionId ()))
+    PG_RETURN_TEXT_P (cstring_to_text ("in the future"));
+  InitFunctionCallInfoData (*status, NULL, 1, InvalidOid, NULL, NULL);
+  status->args[0].value  = FullTransactionIdGetDatum (FullTransactionIdFromU64 (xid));
+  status->args[0].isnull = false;
+  result = pg_xact_status (status);
+  if (status->isnull)
+    PG_RETURN_NULL ();
+  PG_RETURN_DATUM (result);
 }
