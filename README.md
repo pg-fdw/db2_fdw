@@ -502,6 +502,13 @@ With `db2_fdw_xa` in `shared_preload_libraries` this also happens
 automatically at server start and every `db2_fdw_xa.resolve_interval`
 seconds; preloading loads it into every session, so set
 `db2_fdw_xa.enabled = off` for the databases or roles that do not use it.
+With `db2_fdw_xa` loaded, a transaction may also use `PREPARE TRANSACTION`
+when every foreign server it modifies data through has `two_phase_commit
+'on'` (without it, db2_fdw refuses to prepare a transaction that modified DB2
+data; DB2 data only read is fine). Its DB2 data then stays prepared until
+`COMMIT PREPARED` or `ROLLBACK PREPARED`, which finish it right away in a
+session that has `db2_fdw_xa` loaded, and otherwise at the next resolver pass
+or `db2_fdw_xa_resolve_now()`.
 Once loaded in a session, `db2_fdw_xa` opens every DB2 database for XA, so it must be loaded
 before the session's first DB2 connection, it does not support `jwt_token`
 user mappings, and DB2 then no longer lets db2_fdw set the client codepage

@@ -1,9 +1,9 @@
 # Distributed Transactions (Two-Phase Commit) — Design Plan
 
-Status: **Phases 0–3 done** (ABI 1.2, `two_phase_commit` option, commit
+Status: **Phases 0–4 done** (ABI 1.3, `two_phase_commit` option, commit
 guard, XA branch wrapper, two-phase commit across databases with a durable
-prepare log, in-doubt resolver; see "Rollout phases"); Phase 4 (optional)
-not implemented. This document plans the work needed for
+prepare log, in-doubt resolver, `PREPARE TRANSACTION`; see "Rollout
+phases"). This document plans the work needed for
 db2_fdw to keep multiple DB2 connections consistent when one PostgreSQL
 transaction spans several `db2_fdw` foreign servers (or several user mappings
 against the same server).
@@ -127,7 +127,7 @@ each DB2 branch, and crash recovery of in-doubt branches.
   *external* transaction manager. Scope is coordinating N DB2 connections from
   inside one PostgreSQL backend's own commit.
 - **Non-goal (initially):** lifting the `PREPARE TRANSACTION` restriction for
-  client-driven distributed transactions (see Phase 4).
+  client-driven distributed transactions (see Phase 4, since done).
 - **Goal:** an install of db2_fdw that never installs the companion
   `db2_fdw_xa` extension carries **zero** footprint from this feature — no
   new shared memory, no new locks, no new background worker, not even a new
@@ -855,6 +855,59 @@ try to work around them.
    then has to consult `pg_prepared_xacts` instead of relying on "local WAL
    commit implies commit" — materially harder, so only scope this once Phases
    0–3 are solid.
+
+   **Phase 4 result (done, ABI 1.3, `db2_fdw_xa` 0.6.0).** It turned out
+   simpler than planned: neither the GID nor `pg_prepared_xacts` is needed
+   for recovery. A prepared PostgreSQL transaction keeps its transaction id,
+   and `pg_xact_status()` reports it as "in progress" until `COMMIT
+   PREPARED` or `ROLLBACK PREPARED` decides it ("committed" or "aborted",
+   also when that happens in another session or after a restart). That is
+   exactly what the Phase 3 resolver already decides by, so a prepare log
+   that names the transaction id is enough.
+   - db2_fdw no longer raises an error at `XACT_EVENT_PRE_PREPARE` for every
+     cached connection. At the first pre-prepare callback it looks at the
+     connections with an open remote transaction: those that only read are
+     committed (nothing to keep); a modification through a server with
+     `two_phase_commit` off, or without a coordinator offering the new ABI
+     1.3 entry point `client_prepare(branches, n)`, raises `cannot prepare a
+     transaction that modified data in DB2 database "…"`. Otherwise the
+     coordinator prepares the written databases (also a single one) exactly
+     as for a two-phase commit (WAL-logged id, prepare log, `xa_end` +
+     `xa_prepare`) and leaves them prepared after the local `PREPARE
+     TRANSACTION`.
+   - If `PREPARE TRANSACTION` itself then fails (e.g. the GID is in use),
+     the abort rolls the prepared branches back and removes the log. A crash
+     between `xa_prepare` and PostgreSQL's prepare record leaves an aborted
+     transaction id, so the resolver rolls the branches back; after the
+     prepare record the transaction survives the crash as prepared, and the
+     resolver leaves it alone.
+   - Where `db2_fdw_xa` is loaded, a utility hook runs the resolver for the
+     database right after `COMMIT PREPARED` / `ROLLBACK PREPARED`, which
+     therefore returns only once the DB2 branches are finished (otherwise a
+     WARNING). A session without the library loaded (not preloaded, none of
+     its functions called) cannot do that: the branches stay prepared, and
+     hold their DB2 locks, until the next periodic pass or
+     `db2_fdw_xa_resolve_now()`. Preloading the library is therefore
+     recommended when clients use `PREPARE TRANSACTION`.
+   - `db2_fdw_xa_in_doubt()` reports such a transaction as `prepared`, with
+     its GID in the new column `prepared_gid`. Its status now comes from
+     `db2_fdw_xa_xact_status()`, which compares with the next transaction id
+     to be assigned: the Phase 3 version compared with the snapshot's xmax
+     (the oldest still running one), so every running transaction newer than
+     the last completed one showed as "in the future".
+   - New tc046 covers a transaction that does not use DB2, read-only DB2
+     access (through servers with `two_phase_commit` on and off), two
+     databases with `COMMIT PREPARED`, one database with `ROLLBACK
+     PREPARED`, a failing `PREPARE TRANSACTION` (GID in use), the refusal
+     with `two_phase_commit` off, and `COMMIT PREPARED` in a session without
+     the library followed by `db2_fdw_xa_resolve_now()`. It needs
+     `max_prepared_transactions` > 0. Crash tests on PG19, by hand: backend
+     killed in `PREPARE TRANSACTION` after `xa_prepare` (paused through
+     `db2_fdw_xa.inject_failure = 'pause_after_prepare'`): after the crash
+     restart the log read as aborted and `resolve_now` rolled both databases
+     back; crash restart with a prepared transaction: it was recovered as
+     prepared, `resolve_now` left it alone, `COMMIT PREPARED` committed both
+     databases.
 
 ## Cross-FDW coordination (e.g. db2_fdw + oracle_fdw) — out of scope for this repo alone
 
