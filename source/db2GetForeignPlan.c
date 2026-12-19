@@ -39,6 +39,7 @@ extern List*  serializePlanData       (DB2FdwState* fdw_state);
 static void         getUsedColumns          (Expr* expr, RelOptInfo* foreignrel, DB2ResultColumn* resCol);
 static void         copyCol2Result          (DB2ResultColumn*  resCol, DB2Column* db2Column);
 static void         setComputedResult       (DB2ResultColumn*  resCol, Expr* expr);
+static void         setExpressionResult     (DB2ResultColumn*  resCol, Expr* expr);
 
 /* postgresGetForeignPlan
  * Create ForeignScan plan node which implements selected best path
@@ -367,6 +368,8 @@ ForeignScan* db2GetForeignPlan(PlannerInfo* root, RelOptInfo* foreignrel, Oid fo
         /* an entry without any column, like a constant, has no column layout to borrow */
         if (resCol->colName == NULL)
           setComputedResult (resCol, (Expr*) lfirst (cell));
+        else
+          setExpressionResult (resCol, (Expr*) lfirst (cell));
         db2Debug3("result column %d: %s", resCol->resnum, resCol->colName);
         resnum++;
       }
@@ -855,6 +858,76 @@ static void setComputedResult (DB2ResultColumn* resCol, Expr* expr) {
   resCol->colChars = len - 1;
   resCol->colBytes = len - 1;
   resCol->val_size = len;
+  db2Exit4();
+}
+
+/* setExpressionResult
+ * getUsedColumns() describes a result column by the first column it finds in
+ * the expression. That fits a plain column, and aggregates re-tag themselves
+ * in getUsedColumns(). Any other expression computed in DB2, like
+ * lpad(division, 25, '*') or deptnumb * 1000, can have a longer value or a
+ * wider type than that column, so describe it by its own result type:
+ * - numbers: the DECFLOAT string path aggregates use, which fits any DB2 number;
+ * - strings: a VARCHAR buffer of DB2's maximum VARCHAR length, since the
+ *   length of the result is unknown here;
+ * - other types: keep the column's layout if the type is the same (e.g. a
+ *   DATE plus days), otherwise fetch the value as a string.
+ */
+static void setExpressionResult (DB2ResultColumn* resCol, Expr* expr) {
+  Oid  pgtype;
+
+  db2Entry4();
+  if (IsA(expr, TargetEntry))
+    expr = ((TargetEntry*) expr)->expr;
+  /* a column, also one only relabeled to another binary-compatible type, keeps its own layout */
+  while (IsA(expr, RelabelType))
+    expr = ((RelabelType*) expr)->arg;
+  if (!IsA(expr, Var) && !IsA(expr, Aggref)) {
+    pgtype = exprType((Node*) expr);
+    db2Debug4("result column %d is an expression of type %u, column type was %u", resCol->resnum, pgtype, resCol->pgtype);
+    switch (pgtype) {
+      case INT2OID:
+      case INT4OID:
+      case INT8OID:
+      case FLOAT4OID:
+      case FLOAT8OID:
+      case NUMERICOID:
+        resCol->colType     = -360; // SQL_DECFLOAT
+        resCol->colSize     = 34;   // DB2's maximum DECFLOAT precision
+        resCol->colScale    = 0;
+        resCol->colChars    = 42;
+        resCol->colBytes    = 16;
+        resCol->colCodepage = 0;
+        resCol->val_size    = 64;
+        break;
+      case TEXTOID:
+      case VARCHAROID:
+      case BPCHAROID:
+      case NAMEOID:
+        resCol->colType     = 12;    // SQL_VARCHAR
+        resCol->colSize     = 32672; // DB2's maximum VARCHAR length in bytes
+        resCol->colScale    = 0;
+        resCol->colChars    = 32672;
+        resCol->colBytes    = 32672;
+        if (resCol->colCodepage == 0)
+          resCol->colCodepage = 1208;
+        resCol->val_size    = 32672 + 1;
+        break;
+      default:
+        if (pgtype != resCol->pgtype) {
+          resCol->colType     = 12;  // SQL_VARCHAR
+          resCol->colSize     = 255;
+          resCol->colScale    = 0;
+          resCol->colChars    = 255;
+          resCol->colBytes    = 255;
+          resCol->colCodepage = 1208;
+          resCol->val_size    = 256;
+        }
+        break;
+    }
+    resCol->pgtype   = pgtype;
+    resCol->pgtypmod = exprTypmod((Node*) expr);
+  }
   db2Exit4();
 }
 
