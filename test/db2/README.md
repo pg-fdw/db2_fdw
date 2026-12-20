@@ -10,7 +10,6 @@ db2_fdw's regression tests expect more in the DB2 `SAMPLE` database than
   - schema `DB2INST1`: 23 tables, for example `NUMERICTYPES`, `TIMETYPES`,
     `BINTYPES`, `CLOBUTF16`, `DATAXML`, `TBCFILEENTRY`, `COLDESCTEST`,
     `TEST_HIDDEN`, `EMPLOYEE_EMPTY` and the DB2 audit tables, plus 4 views;
-  - schema `AWST`: 4 tables and 4 views;
   - schemas `FDWCASE`, `fdwcase`, `FdwCase` and `FDWUNIQ`, which test
     identifier case.
 - **Database authorities** for the user the tests connect as
