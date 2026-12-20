@@ -10,4 +10,5 @@ echo %fdw_version "${FDW_MAJOR}" >>~/.rpmmacros
 
 rpmbuild -ba /host/db2_fdw.spec
 
-cp ~/rpmbuild/RPMS/x86_64/postgresql*-db2_fdw-*.rpm /host/rpms/
+# postgresql<v>-db2_fdw and its subpackage postgresql<v>-db2_fdw_xa
+cp ~/rpmbuild/RPMS/x86_64/postgresql*-db2_fdw-*.rpm ~/rpmbuild/RPMS/x86_64/postgresql*-db2_fdw_xa-*.rpm /host/rpms/

@@ -80,7 +80,10 @@
 
 PG_MODULE_MAGIC;
 
-#define DB2_FDW_XA_VERSION "0.6.0"
+/* DB2_FDW_XA_VERSION comes from default_version in db2_fdw_xa.control (Makefile) */
+#ifndef DB2_FDW_XA_VERSION
+#error "DB2_FDW_XA_VERSION is not defined: build db2_fdw_xa with its Makefile"
+#endif
 
 extern PGDLLEXPORT void _PG_init (void);
 PG_FUNCTION_INFO_V1(db2_fdw_xa_stats);
