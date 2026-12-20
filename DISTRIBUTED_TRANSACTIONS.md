@@ -223,10 +223,14 @@ Why one repo:
 What stays separate despite the shared repo:
 
 - **Build:** PGXS builds one extension per Makefile, so `db2_fdw_xa` has its
-  own. A plain top-level `make` builds only db2_fdw, in line with the
-  zero-footprint goal; the opt-in targets `make xa`, `make install-xa`,
-  `make uninstall-xa` and `make clean-xa` build the subdirectory with the
-  same `PG_CONFIG` (done).
+  own. The top-level standard targets (`all`, `install`, `uninstall`,
+  `clean`) also run them in `db2_fdw_xa/` with the same `PG_CONFIG`: the
+  build needs nothing db2_fdw does not need, and installed files alone
+  change nothing at run time (zero footprint holds until `CREATE EXTENSION
+  db2_fdw_xa` and loading it). `fdw`, `install-fdw`, `uninstall-fdw`,
+  `clean-fdw` (or `WITH_XA=no`) leave it out; `xa`, `install-xa`,
+  `uninstall-xa`, `clean-xa` handle it alone (done; until 19.1.0 a plain
+  `make` built db2_fdw only).
 - **Packaging:** a separate RPM `postgresql<v>-db2_fdw_xa`, a subpackage of
   `db2_fdw.spec` that requires `postgresql<v>-db2_fdw` of the identical
   version and release, so operators install it only when they want
@@ -235,10 +239,9 @@ What stays separate despite the shared repo:
   `META.json` describes the whole release package, and PGXN reads only the
   copy at the archive root, so a `db2_fdw_xa/META.json` would be ignored.
   `release_status` covers the whole package, and a PGXN install runs only the
-  top-level `make`, which skips `db2_fdw_xa/`. Released with 19.0.0 (done):
-  `provides` has a second entry `db2_fdw_xa` (file
-  `db2_fdw_xa/sql/db2_fdw_xa--<version>.sql`); PGXN users add it with
-  `make xa install-xa` in the unpacked distribution.
+  top-level `make` and `make install`, which include `db2_fdw_xa/` since
+  19.1.0. Released with 19.0.0 (done): `provides` has a second entry
+  `db2_fdw_xa` (file `db2_fdw_xa/sql/db2_fdw_xa--<version>.sql`).
 - **Versioning:** from the release on, `db2_fdw_xa` uses db2_fdw's version
   scheme and number (major = highest supported PostgreSQL version, minor =
   breaking or functional changes, fix level = fixes and minor adjustments),

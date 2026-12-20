@@ -36,12 +36,10 @@ It is released together with db2_fdw and must be used with the identical version
 %install
 
 cd /host
+# builds and installs db2_fdw and db2_fdw_xa (split into the two packages below)
 make clean
 make
 %make_install
-make -C db2_fdw_xa clean
-make -C db2_fdw_xa
-%make_install -C db2_fdw_xa
 
 #mkdir -p %{buildroot}/usr/pgsql-%pgversion/lib/bitcode/db2_fdw/
 #mkdir -p %{buildroot}/usr/pgsql-%pgversion/share/extension/

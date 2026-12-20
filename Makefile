@@ -115,9 +115,30 @@ rpms:
 	rm -rf ~/rpmbuild
 	rm -rf ~/.rpmmacros
 
-# Optional companion db2_fdw_xa (two-phase commit, see DISTRIBUTED_TRANSACTIONS.md).
-# A plain "make" / "make install" (and a PGXN install) builds db2_fdw only;
-# these opt-in targets build db2_fdw_xa with the same PG_CONFIG.
+# Companion db2_fdw_xa (two-phase commit, see db2_fdw_xa/README.md) is built,
+# installed, uninstalled and cleaned together with db2_fdw by the standard
+# targets all, install, uninstall and clean (it stays inert until
+# CREATE EXTENSION db2_fdw_xa and loading it). WITH_XA=no, or the targets
+# fdw, install-fdw, uninstall-fdw and clean-fdw, leave db2_fdw_xa out;
+# xa, install-xa, uninstall-xa and clean-xa handle db2_fdw_xa only.
+WITH_XA ?= yes
+ifeq ($(WITH_XA),yes)
+all: xa
+install: install-xa
+uninstall: uninstall-xa
+clean: clean-xa
+endif
+
+.PHONY: fdw install-fdw uninstall-fdw clean-fdw
+fdw:
+	$(MAKE) WITH_XA=no all
+install-fdw:
+	$(MAKE) WITH_XA=no install
+uninstall-fdw:
+	$(MAKE) WITH_XA=no uninstall
+clean-fdw:
+	$(MAKE) WITH_XA=no clean
+
 .PHONY: xa install-xa uninstall-xa clean-xa
 xa:
 	$(MAKE) -C db2_fdw_xa PG_CONFIG=$(PG_CONFIG)

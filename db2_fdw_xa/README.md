@@ -13,8 +13,10 @@ a transaction is prepared in every DB2 database first and committed only
 when all of them are prepared.  It also makes `PREPARE TRANSACTION` /
 `COMMIT PREPARED` work for transactions that modified DB2 data.
 
-Install it only when you need this: db2_fdw works without it, and a plain
-build or install of db2_fdw does not include it.  The design, including its
+db2_fdw works without it.  A source build (`make`, `make install`) builds
+and installs it together with db2_fdw, but it stays inactive until it is
+created and loaded in PostgreSQL (see [section 4](#4-setting-it-up-in-postgresql));
+the RPM packages it separately.  The design, including its
 limits, is described in [DISTRIBUTED_TRANSACTIONS.md](../DISTRIBUTED_TRANSACTIONS.md).
 
 Contents:
@@ -74,21 +76,29 @@ so that existing installations can be upgraded (see
 
 ## 3. Building and installing from source
 
-Build and install db2_fdw first (see the
+`db2_fdw_xa` is built and installed together with db2_fdw (see the
 [Installation section of the db2_fdw README](../README.md#6-installation)).
-Then, in the top-level directory of the source tree:
+In the top-level directory of the source tree:
 
 ```sh
 export DB2_HOME=/path/to/sqllib      # DB2 client installation
 export PG_CONFIG=/usr/pgsql-19/bin/pg_config
 
-make xa              # build db2_fdw_xa
-sudo PG_CONFIG=$PG_CONFIG make install-xa
+make                 # builds db2_fdw and db2_fdw_xa
+sudo PG_CONFIG=$PG_CONFIG make install
 ```
 
-`make xa`, `make install-xa`, `make uninstall-xa` and `make clean-xa` are
-opt-in targets that run `make` in `db2_fdw_xa/` with the same `PG_CONFIG`.
-Calling the subdirectory directly works the same way:
+The top-level targets:
+
+| Target | db2_fdw | db2_fdw_xa |
+|---|---|---|
+| `all` (default), `install`, `uninstall`, `clean` | yes | yes |
+| `fdw`, `install-fdw`, `uninstall-fdw`, `clean-fdw` | yes | no |
+| `xa`, `install-xa`, `uninstall-xa`, `clean-xa` | no | yes |
+
+`WITH_XA=no` on the command line also leaves `db2_fdw_xa` out of the
+standard targets.  All of them pass `PG_CONFIG` on to `db2_fdw_xa/`.  Calling
+the subdirectory directly works as well:
 
 ```sh
 make -C db2_fdw_xa clean all
@@ -103,8 +113,8 @@ The installation copies `db2_fdw_xa.so` (and its LLVM bitcode, if
 PostgreSQL was built with JIT support) into PostgreSQL's library directory,
 and `db2_fdw_xa.control` and the SQL scripts into its extension directory.
 
-A PGXN installation (`pgxn install db2_fdw`) builds db2_fdw only; run the
-commands above in the unpacked distribution to add `db2_fdw_xa`.
+A PGXN installation (`pgxn install db2_fdw`) runs the top-level `make` and
+`make install`, so it installs `db2_fdw_xa` as well.
 
 ## 4. Setting it up in PostgreSQL
 
@@ -231,7 +241,8 @@ log.
 
 The spec needs the macros `pgversion` (PostgreSQL major version) and
 `fdw_version` (the release, for example `19.1.0`), and expects the source
-tree at `/host` (its `%install` runs `make` and `make -C db2_fdw_xa` there).
+tree at `/host` (its `%install` runs `make` and `make install` there, which
+cover both extensions).
 
 ### In the builder container (as in CI)
 
@@ -297,7 +308,8 @@ To remove `db2_fdw_xa`, first make sure `db2_fdw_xa_in_doubt()` returns no
 rows, then turn `two_phase_commit` off on the foreign servers, remove it from
 `shared_preload_libraries` / `session_preload_libraries`, and run
 `DROP EXTENSION db2_fdw_xa;` in every database.  Remove the files with
-`sudo PG_CONFIG=$PG_CONFIG make uninstall-xa` (or by removing the RPM).
+`sudo PG_CONFIG=$PG_CONFIG make uninstall-xa` (or by removing the RPM
+`postgresql<v>-db2_fdw_xa`).
 
 ## 9. Testing
 
