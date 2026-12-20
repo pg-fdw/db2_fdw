@@ -779,6 +779,10 @@ To upgrade an installation of an earlier development version (0.x), use
 For the automatic recovery of in-doubt transactions, also add `db2_fdw_xa`
 to `shared_preload_libraries` (server restart required).
 
+See `db2_fdw_xa/README.md` for the complete setup, its settings and
+functions, the handling of transactions left in doubt, and how to build
+the RPM packages.
+
 Environment setup
 -----------------
 
