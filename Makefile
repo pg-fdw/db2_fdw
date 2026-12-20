@@ -109,10 +109,24 @@ rpms:
 #	mkdir -p ~/rpms
 	@sed -e "s/GPG_PASSPHRASE/$(GPG_PASSPHRASE)/" -e "s/PG_MAJOR/$(PG_MAJOR)/" -e "s/FDW_RELEASE/$(RELEASE)/" ./config/makemacros >~/.rpmmacros
 	rpmbuild -ba ./$(EXTENSION).spec
-	rpmsign --addsign ~/rpmbuild/RPMS/*/postgresql$(PG_MAJOR)-db2_fdw-$(RELEASE)-*.rpm ~/rpmbuild/SRPMS/postgresql$(PG_MAJOR)-db2_fdw-$(RELEASE)-*.src.rpm
+	rpmsign --addsign ~/rpmbuild/RPMS/*/postgresql$(PG_MAJOR)-db2_fdw-$(RELEASE)-*.rpm ~/rpmbuild/RPMS/*/postgresql$(PG_MAJOR)-db2_fdw_xa-$(RELEASE)-*.rpm ~/rpmbuild/SRPMS/postgresql$(PG_MAJOR)-db2_fdw-$(RELEASE)-*.src.rpm
 	nexusupld.sh -s ~/rpmbuild/RPMS/x86_64/postgresql$(PG_MAJOR)-db2_fdw-$(RELEASE)-1.$(DIST).x86_64.rpm -p /db2_fdw/$(DIST)/x86_64/Package
+	nexusupld.sh -s ~/rpmbuild/RPMS/x86_64/postgresql$(PG_MAJOR)-db2_fdw_xa-$(RELEASE)-1.$(DIST).x86_64.rpm -p /db2_fdw/$(DIST)/x86_64/Package
 	rm -rf ~/rpmbuild
 	rm -rf ~/.rpmmacros
+
+# Optional companion db2_fdw_xa (two-phase commit, see DISTRIBUTED_TRANSACTIONS.md).
+# A plain "make" / "make install" (and a PGXN install) builds db2_fdw only;
+# these opt-in targets build db2_fdw_xa with the same PG_CONFIG.
+.PHONY: xa install-xa uninstall-xa clean-xa
+xa:
+	$(MAKE) -C db2_fdw_xa PG_CONFIG=$(PG_CONFIG)
+install-xa:
+	$(MAKE) -C db2_fdw_xa PG_CONFIG=$(PG_CONFIG) install
+uninstall-xa:
+	$(MAKE) -C db2_fdw_xa PG_CONFIG=$(PG_CONFIG) uninstall
+clean-xa:
+	$(MAKE) -C db2_fdw_xa PG_CONFIG=$(PG_CONFIG) clean
 
 .PHONY: test
 # psql and port follow PG_CONFIG: PG <major> listens on port 5420 + <major> (14 -> 5434 ... 19 -> 5439).

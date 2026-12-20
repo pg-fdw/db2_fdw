@@ -13,6 +13,12 @@
             "file": "sql/db2_fdw--19.0.0.sql",
             "docfile": "doc/db2_fdw.md",
             "version": "19.0.0"
+        },
+        "db2_fdw_xa": {
+            "abstract": "Optional two-phase commit coordinator for db2_fdw (same version as db2_fdw; build with make xa / make install-xa)",
+            "file": "db2_fdw_xa/sql/db2_fdw_xa--19.0.0.sql",
+            "docfile": "DISTRIBUTED_TRANSACTIONS.md",
+            "version": "19.0.0"
         }
     },
     "resources": {

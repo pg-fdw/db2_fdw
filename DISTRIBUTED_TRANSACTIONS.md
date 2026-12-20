@@ -1,9 +1,10 @@
 # Distributed Transactions (Two-Phase Commit) — Design Plan
 
-Status: **Phases 0–4 done** (ABI 1.3, `two_phase_commit` option, commit
+Status: **Phases 0–4 done and released** (ABI 1.3, `two_phase_commit` option, commit
 guard, XA branch wrapper, two-phase commit across databases with a durable
 prepare log, in-doubt resolver, `PREPARE TRANSACTION`; see "Rollout
-phases"). This document plans the work needed for
+phases"). `db2_fdw_xa` is released with db2_fdw 19.0.0 and carries
+db2_fdw's version from then on (see "Repository layout"). This document plans the work needed for
 db2_fdw to keep multiple DB2 connections consistent when one PostgreSQL
 transaction spans several `db2_fdw` foreign servers (or several user mappings
 against the same server).
@@ -222,29 +223,32 @@ Why one repo:
 What stays separate despite the shared repo:
 
 - **Build:** PGXS builds one extension per Makefile, so `db2_fdw_xa` has its
-  own. The top-level Makefile stays as it is: a plain `make` builds only
-  db2_fdw, in line with the zero-footprint goal. An opt-in convenience
-  target may also build the subdirectory.
-- **Packaging:** a separate `db2_fdw_xa` RPM, built from the same repo, so
-  operators install it only when they want cross-connection atomicity.
+  own. A plain top-level `make` builds only db2_fdw, in line with the
+  zero-footprint goal; the opt-in targets `make xa`, `make install-xa`,
+  `make uninstall-xa` and `make clean-xa` build the subdirectory with the
+  same `PG_CONFIG` (done).
+- **Packaging:** a separate RPM `postgresql<v>-db2_fdw_xa`, a subpackage of
+  `db2_fdw.spec` that requires `postgresql<v>-db2_fdw` of the identical
+  version and release, so operators install it only when they want
+  cross-connection atomicity (done).
 - **PGXN metadata: one root `META.json`, no file in `db2_fdw_xa/`.**
   `META.json` describes the whole release package, and PGXN reads only the
   copy at the archive root, so a `db2_fdw_xa/META.json` would be ignored.
-  `db2_fdw_xa` is not listed there yet, and should not be while it is
-  unreleased. `release_status` covers the whole package, so `db2_fdw_xa`
-  cannot be marked unstable separately, and a PGXN install runs only the
-  top-level `make`, which skips `db2_fdw_xa/`. Once `db2_fdw_xa` actually
-  coordinates commits (after Phase 2 at the earliest, more likely Phase 3),
-  release it in one step:
-  - add a second entry to the root `META.json` `provides`:
-    `"db2_fdw_xa": { "abstract": …, "file": "db2_fdw_xa/sql/db2_fdw_xa--<version>.sql", "version": "<version>" }`;
-  - add its own RPM: `db2_fdw.spec` today builds and installs only the
-    top-level extension;
-  - decide how PGXN installs build it, e.g. the opt-in top-level target
-    mentioned above.
-- **Versioning:** each extension has its own `default_version`.
-  Compatibility between them is governed by the ABI magic/major/size checks,
-  not by the repository layout.
+  `release_status` covers the whole package, and a PGXN install runs only the
+  top-level `make`, which skips `db2_fdw_xa/`. Released with 19.0.0 (done):
+  `provides` has a second entry `db2_fdw_xa` (file
+  `db2_fdw_xa/sql/db2_fdw_xa--19.0.0.sql`); PGXN users add it with
+  `make xa install-xa` in the unpacked distribution.
+- **Versioning:** from the release on, `db2_fdw_xa` uses db2_fdw's version
+  scheme and number (major = highest supported PostgreSQL version, minor =
+  breaking or functional changes, fix level = fixes and minor adjustments),
+  to make clear that both are tightly integrated and must be used with the
+  identical version. The development versions 0.1.0–0.6.0 keep their
+  scripts, and `db2_fdw_xa--0.6.0--19.0.0.sql` upgrades to the release. The
+  `db2_fdw_xa` Makefile reads the version from its control file (it becomes
+  the ABI's `provider_version`) and refuses to build when it differs from
+  `db2_fdw.control`. The ABI magic/major/size checks still decide at run
+  time whether the loaded libraries can work together.
 
 **When to revisit:** if the coordinator becomes FDW-neutral and another FDW
 (e.g. a patched oracle_fdw, see "Cross-FDW coordination" below) starts

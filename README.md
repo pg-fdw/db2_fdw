@@ -491,7 +491,8 @@ used with different users) count as one database.  A statement counts as
 modifying data even if it changed no rows, and even if it was rolled back to
 a savepoint.
 
-The optional `db2_fdw_xa` extension (in `db2_fdw_xa/`, under development)
+The optional `db2_fdw_xa` extension (in `db2_fdw_xa/`, see "Installing
+db2_fdw_xa" in the Installation section)
 commits such transactions with two-phase commit when every foreign server
 involved has the option `two_phase_commit 'on'`; see
 `DISTRIBUTED_TRANSACTIONS.md`.  A transaction left in doubt by a crash or a
@@ -713,6 +714,10 @@ If you want to build db2_fdw in a source tree of PostgreSQL, use
 
     $ make NO_PGXS=1
 
+A plain `make` builds db2_fdw only; the optional two-phase commit
+companion `db2_fdw_xa` is built on request, see "Installing db2_fdw_xa"
+below.
+
 Installing the extension:
 -------------------------
 
@@ -742,6 +747,37 @@ To upgrade from an db2_fdw version before 1.0.0, use
 Note that the extension version as shown by the psql command `\x` or the
 system catalog `pg_available_extensions` is *not* the installed version
 of db2_fdw.  To get the db2_fdw version, use the function `DB2_diag`.
+
+Installing db2_fdw_xa:
+----------------------
+
+`db2_fdw_xa` is the optional companion of db2_fdw that commits transactions
+spanning several DB2 databases with two-phase commit (see
+`DISTRIBUTED_TRANSACTIONS.md`).  It is released together with db2_fdw and
+always carries the same version number: install and use both with the
+identical version.  Its build refuses to run when `db2_fdw_xa.control` and
+`db2_fdw.control` name different versions.
+
+From source, after building db2_fdw, run in the top-level directory
+
+    $ make xa
+    $ make install-xa
+
+(`make uninstall-xa` and `make clean-xa` exist as well; they all pass on
+`PG_CONFIG`).  A PGXN install builds db2_fdw only; run the two commands above
+in the unpacked distribution to add `db2_fdw_xa`.  With RPMs, install the
+package `postgresql<version>-db2_fdw_xa` next to `postgresql<version>-db2_fdw`.
+
+Then, as superuser in every database that uses it:
+
+    CREATE EXTENSION db2_fdw_xa;
+
+To upgrade an installation of an earlier development version (0.x), use
+
+    ALTER EXTENSION db2_fdw_xa UPDATE;
+
+For the automatic recovery of in-doubt transactions, also add `db2_fdw_xa`
+to `shared_preload_libraries` (server restart required).
 
 Environment setup
 -----------------
@@ -794,7 +830,7 @@ The regression tests are run as follows:
 
 The testcases of the two-phase commit companion `db2_fdw_xa` (tc036, tc037
 and tc043 to tc046) also need `db2_fdw_xa` installed
-(`make -C db2_fdw_xa install`), a DB2 client codepage that matches the
+(`make install-xa`), a DB2 client codepage that matches the
 PostgreSQL `server_encoding` and a free background worker slot; tc046 also needs
 `max_prepared_transactions` > 0.  If `db2_fdw_xa` is not installed, or
 `max_prepared_transactions` is 0, the affected testcases are skipped with
