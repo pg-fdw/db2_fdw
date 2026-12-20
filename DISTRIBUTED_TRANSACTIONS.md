@@ -237,14 +237,15 @@ What stays separate despite the shared repo:
   `release_status` covers the whole package, and a PGXN install runs only the
   top-level `make`, which skips `db2_fdw_xa/`. Released with 19.0.0 (done):
   `provides` has a second entry `db2_fdw_xa` (file
-  `db2_fdw_xa/sql/db2_fdw_xa--19.0.0.sql`); PGXN users add it with
+  `db2_fdw_xa/sql/db2_fdw_xa--<version>.sql`); PGXN users add it with
   `make xa install-xa` in the unpacked distribution.
 - **Versioning:** from the release on, `db2_fdw_xa` uses db2_fdw's version
   scheme and number (major = highest supported PostgreSQL version, minor =
   breaking or functional changes, fix level = fixes and minor adjustments),
   to make clear that both are tightly integrated and must be used with the
   identical version. The development versions 0.1.0–0.6.0 keep their
-  scripts, and `db2_fdw_xa--0.6.0--19.0.0.sql` upgrades to the release. The
+  scripts, and `db2_fdw_xa--0.6.0--19.0.0.sql` upgrades to the release
+  (later releases add `db2_fdw_xa--<old>--<new>.sql`). The
   `db2_fdw_xa` Makefile reads the version from its control file (it becomes
   the ABI's `provider_version`) and refuses to build when it differs from
   `db2_fdw.control`. The ABI magic/major/size checks still decide at run

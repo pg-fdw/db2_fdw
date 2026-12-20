@@ -230,7 +230,7 @@ log.
 - `postgresql<v>-db2_fdw_xa-<version>-1.<dist>.x86_64.rpm`
 
 The spec needs the macros `pgversion` (PostgreSQL major version) and
-`fdw_version` (the release, for example `19.0.0`), and expects the source
+`fdw_version` (the release, for example `19.1.0`), and expects the source
 tree at `/host` (its `%install` runs `make` and `make -C db2_fdw_xa` there).
 
 ### In the builder container (as in CI)
@@ -260,7 +260,7 @@ On an RPM-based host with the build requirements of the spec (`make`,
 ```sh
 sudo ln -s "$PWD" /host          # the spec builds in /host
 PATH=/usr/pgsql-19/bin:$PATH rpmbuild -bb \
-     --define "pgversion 19" --define "fdw_version 19.0.0" db2_fdw.spec
+     --define "pgversion 19" --define "fdw_version 19.1.0" db2_fdw.spec
 ls ~/rpmbuild/RPMS/x86_64/
 ```
 
@@ -270,8 +270,8 @@ packages and uploads them; it needs the maintainer's signing setup.
 ### Installing the RPMs
 
 ```sh
-sudo dnf install ./postgresql19-db2_fdw-19.0.0-1.el9.x86_64.rpm \
-                 ./postgresql19-db2_fdw_xa-19.0.0-1.el9.x86_64.rpm
+sudo dnf install ./postgresql19-db2_fdw-19.1.0-1.el9.x86_64.rpm \
+                 ./postgresql19-db2_fdw_xa-19.1.0-1.el9.x86_64.rpm
 ```
 
 Then continue with [section 4](#4-setting-it-up-in-postgresql).  The
