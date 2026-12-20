@@ -2,7 +2,7 @@
     "name": "db2_fdw",
     "abstract": "PostgreSQL Data Wrappper to DB2 databases",
     "description": "With the Data Wrapper you can acces DB2 Tabels. Not supported for all Data Types (BLOB over 2 GByte)",
-    "version": "19.0.0",
+    "version": "19.1.0",
     "maintainer": [
       "Thomas Muenz <thomas.muenz@pg-fdw.de>"
    ],
@@ -10,15 +10,15 @@
     "provides": {
         "db2_fdw": {
             "abstract": "PostgreSQL Data Wrappper to DB2 databases",
-            "file": "sql/db2_fdw--19.0.0.sql",
+            "file": "sql/db2_fdw--19.1.0.sql",
             "docfile": "doc/db2_fdw.md",
-            "version": "19.0.0"
+            "version": "19.1.0"
         },
         "db2_fdw_xa": {
-            "abstract": "Optional two-phase commit coordinator for db2_fdw (same version as db2_fdw; build with make xa / make install-xa)",
-            "file": "db2_fdw_xa/sql/db2_fdw_xa--19.0.0.sql",
+            "abstract": "Optional two-phase commit coordinator for db2_fdw (same version as db2_fdw; built and installed together with it)",
+            "file": "db2_fdw_xa/sql/db2_fdw_xa--19.1.0.sql",
             "docfile": "DISTRIBUTED_TRANSACTIONS.md",
-            "version": "19.0.0"
+            "version": "19.1.0"
         }
     },
     "resources": {

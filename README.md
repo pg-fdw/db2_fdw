@@ -714,9 +714,17 @@ If you want to build db2_fdw in a source tree of PostgreSQL, use
 
     $ make NO_PGXS=1
 
-A plain `make` builds db2_fdw only; the optional two-phase commit
-companion `db2_fdw_xa` is built on request, see "Installing db2_fdw_xa"
-below.
+`make` and `make install` build and install db2_fdw together with its
+optional two-phase commit companion `db2_fdw_xa` (see "Installing
+db2_fdw_xa" below); `make clean` and `make uninstall` also cover both.
+`db2_fdw_xa` stays inactive until it is created and loaded.  To build and
+install db2_fdw alone, use
+
+    $ make fdw
+    $ make install-fdw
+
+(or add `WITH_XA=no` to any `make` command; `make clean-fdw` and
+`make uninstall-fdw` exist as well).
 
 Installing the extension:
 -------------------------
@@ -758,15 +766,16 @@ always carries the same version number: install and use both with the
 identical version.  Its build refuses to run when `db2_fdw_xa.control` and
 `db2_fdw.control` name different versions.
 
-From source, after building db2_fdw, run in the top-level directory
+From source, `make` and `make install` (and a PGXN install) build and
+install it together with db2_fdw.  To handle `db2_fdw_xa` alone, run in the
+top-level directory
 
     $ make xa
     $ make install-xa
 
 (`make uninstall-xa` and `make clean-xa` exist as well; they all pass on
-`PG_CONFIG`).  A PGXN install builds db2_fdw only; run the two commands above
-in the unpacked distribution to add `db2_fdw_xa`.  With RPMs, install the
-package `postgresql<version>-db2_fdw_xa` next to `postgresql<version>-db2_fdw`.
+`PG_CONFIG`).  With RPMs, install the package `postgresql<version>-db2_fdw_xa`
+next to `postgresql<version>-db2_fdw`.
 
 Then, as superuser in every database that uses it:
 
