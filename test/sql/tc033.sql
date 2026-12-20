@@ -5,7 +5,7 @@
 -- importtype was pasted into the DB2 catalog query, so a lower case 't' found
 -- nothing (SYSCAT.TABLES.TYPE is upper case) and other values changed the query.
 --
--- Uses the DB2 schema FDWUNIQ from tc032.sql (tables ORDERS and "Items", no views).
+-- Uses the DB2 schema FDWUNIQ (tables ORDERS and "Items", no views), created by test/db2/rebuild_sample.sh.
 --
 CREATE SCHEMA tc033;
 -- invalid values are rejected

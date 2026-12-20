@@ -9,27 +9,11 @@
 -- ignoring case, but only if that is unambiguous. Each imported table must
 -- describe the right DB2 table (columns) and point to it (schema/table options).
 --
--- Requires these DB2 objects to pre-exist in the SAMPLE database:
---   CREATE SCHEMA FDWCASE;
---   CREATE SCHEMA "fdwcase";
---   CREATE SCHEMA "FdwCase";
---   CREATE SCHEMA FDWUNIQ;
---   CREATE TABLE FDWCASE.T1        (ID INTEGER NOT NULL PRIMARY KEY, SRC VARCHAR(30));
---   CREATE TABLE FDWCASE.MYTAB     (ID INTEGER NOT NULL PRIMARY KEY, SRC VARCHAR(30));
---   CREATE TABLE FDWCASE."MyTab"   (ID INTEGER NOT NULL PRIMARY KEY, SRC VARCHAR(30), EXTRA INTEGER);
---   CREATE TABLE FDWCASE."mytab"   (ID INTEGER NOT NULL PRIMARY KEY, SRC VARCHAR(30), D DATE);
---   CREATE TABLE "fdwcase".T1      (ID INTEGER NOT NULL PRIMARY KEY, SRC VARCHAR(30), LOWERONLY INTEGER);
---   CREATE TABLE "FdwCase".T1      (ID INTEGER NOT NULL PRIMARY KEY, SRC VARCHAR(30), MIXEDONLY CHAR(3));
---   CREATE TABLE FDWUNIQ.ORDERS    (ID INTEGER NOT NULL PRIMARY KEY, SRC VARCHAR(30));
---   CREATE TABLE FDWUNIQ."Items"   (ID INTEGER NOT NULL PRIMARY KEY, SRC VARCHAR(30));
---   INSERT INTO FDWCASE.T1        VALUES (1, 'FDWCASE.T1');
---   INSERT INTO FDWCASE.MYTAB     VALUES (1, 'FDWCASE.MYTAB');
---   INSERT INTO FDWCASE."MyTab"   VALUES (1, 'FDWCASE.MyTab', 42);
---   INSERT INTO FDWCASE."mytab"   VALUES (1, 'FDWCASE.mytab', '2026-09-30');
---   INSERT INTO "fdwcase".T1      VALUES (1, 'fdwcase.T1', 7);
---   INSERT INTO "FdwCase".T1      VALUES (1, 'FdwCase.T1', 'abc');
---   INSERT INTO FDWUNIQ.ORDERS    VALUES (1, 'FDWUNIQ.ORDERS');
---   INSERT INTO FDWUNIQ."Items"   VALUES (1, 'FDWUNIQ.Items');
+-- Requires the DB2 schemas FDWCASE, "fdwcase", "FdwCase" and FDWUNIQ with their
+-- tables (FDWCASE.T1, FDWCASE.MYTAB, FDWCASE."MyTab", FDWCASE."mytab",
+-- "fdwcase".T1, "FdwCase".T1, FDWUNIQ.ORDERS, FDWUNIQ."Items") and one row
+-- each in the SAMPLE database. test/db2/rebuild_sample.sh creates them
+-- (DDL in test/db2/ddl/02_objects.sql, rows in test/db2/data/).
 --
 CREATE SCHEMA tc032;
 -- the imported foreign tables of a local schema: DB2 schema/table options and columns

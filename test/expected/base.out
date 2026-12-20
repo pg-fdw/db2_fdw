@@ -5701,27 +5701,11 @@ DROP FUNCTION
 -- ignoring case, but only if that is unambiguous. Each imported table must
 -- describe the right DB2 table (columns) and point to it (schema/table options).
 --
--- Requires these DB2 objects to pre-exist in the SAMPLE database:
---   CREATE SCHEMA FDWCASE;
---   CREATE SCHEMA "fdwcase";
---   CREATE SCHEMA "FdwCase";
---   CREATE SCHEMA FDWUNIQ;
---   CREATE TABLE FDWCASE.T1        (ID INTEGER NOT NULL PRIMARY KEY, SRC VARCHAR(30));
---   CREATE TABLE FDWCASE.MYTAB     (ID INTEGER NOT NULL PRIMARY KEY, SRC VARCHAR(30));
---   CREATE TABLE FDWCASE."MyTab"   (ID INTEGER NOT NULL PRIMARY KEY, SRC VARCHAR(30), EXTRA INTEGER);
---   CREATE TABLE FDWCASE."mytab"   (ID INTEGER NOT NULL PRIMARY KEY, SRC VARCHAR(30), D DATE);
---   CREATE TABLE "fdwcase".T1      (ID INTEGER NOT NULL PRIMARY KEY, SRC VARCHAR(30), LOWERONLY INTEGER);
---   CREATE TABLE "FdwCase".T1      (ID INTEGER NOT NULL PRIMARY KEY, SRC VARCHAR(30), MIXEDONLY CHAR(3));
---   CREATE TABLE FDWUNIQ.ORDERS    (ID INTEGER NOT NULL PRIMARY KEY, SRC VARCHAR(30));
---   CREATE TABLE FDWUNIQ."Items"   (ID INTEGER NOT NULL PRIMARY KEY, SRC VARCHAR(30));
---   INSERT INTO FDWCASE.T1        VALUES (1, 'FDWCASE.T1');
---   INSERT INTO FDWCASE.MYTAB     VALUES (1, 'FDWCASE.MYTAB');
---   INSERT INTO FDWCASE."MyTab"   VALUES (1, 'FDWCASE.MyTab', 42);
---   INSERT INTO FDWCASE."mytab"   VALUES (1, 'FDWCASE.mytab', '2026-09-30');
---   INSERT INTO "fdwcase".T1      VALUES (1, 'fdwcase.T1', 7);
---   INSERT INTO "FdwCase".T1      VALUES (1, 'FdwCase.T1', 'abc');
---   INSERT INTO FDWUNIQ.ORDERS    VALUES (1, 'FDWUNIQ.ORDERS');
---   INSERT INTO FDWUNIQ."Items"   VALUES (1, 'FDWUNIQ.Items');
+-- Requires the DB2 schemas FDWCASE, "fdwcase", "FdwCase" and FDWUNIQ with their
+-- tables (FDWCASE.T1, FDWCASE.MYTAB, FDWCASE."MyTab", FDWCASE."mytab",
+-- "fdwcase".T1, "FdwCase".T1, FDWUNIQ.ORDERS, FDWUNIQ."Items") and one row
+-- each in the SAMPLE database. test/db2/rebuild_sample.sh creates them
+-- (DDL in test/db2/ddl/02_objects.sql, rows in test/db2/data/).
 --
 CREATE SCHEMA tc032;
 CREATE SCHEMA
@@ -5813,7 +5797,7 @@ SELECT * FROM tc032_mixed.t1;
 CREATE SCHEMA tc032_err;
 CREATE SCHEMA
 IMPORT FOREIGN SCHEMA "FDWcase" FROM SERVER sample INTO tc032_err;
-psql:test/sql/tc032.sql:70: ERROR:  remote schema "FDWcase" is ambiguous
+psql:test/sql/tc032.sql:54: ERROR:  remote schema "FDWcase" is ambiguous
 DETAIL:  DB2 schemas that differ only in case: "FDWCASE", "FdwCase", "fdwcase"
 HINT:  Write the schema name in double quotes, with the exact case of the DB2 schema.
 -- no match at all: nothing to import
@@ -5852,7 +5836,7 @@ SELECT * FROM tc032_uniq."Items";
 
 -- LIMIT TO: items finds "Items", ORDERS is not imported
 DROP SCHEMA tc032_uniq CASCADE;
-psql:test/sql/tc032.sql:83: NOTICE:  drop cascades to 2 other objects
+psql:test/sql/tc032.sql:67: NOTICE:  drop cascades to 2 other objects
 DETAIL:  drop cascades to foreign table tc032_uniq."Items"
 drop cascades to foreign table tc032_uniq.orders
 DROP SCHEMA
@@ -5908,11 +5892,11 @@ SELECT * FROM tc032_keep.mytab;
 
 -- case 'smart' (the default) folds MYTAB to mytab, which collides with "mytab"
 IMPORT FOREIGN SCHEMA "FDWCASE" FROM SERVER sample INTO tc032_err;
-psql:test/sql/tc032.sql:98: ERROR:  DB2 tables "FDWCASE"."MYTAB" and "FDWCASE"."mytab" would both be imported as "mytab"
+psql:test/sql/tc032.sql:82: ERROR:  DB2 tables "FDWCASE"."MYTAB" and "FDWCASE"."mytab" would both be imported as "mytab"
 HINT:  Use the IMPORT option case 'keep' to keep the DB2 names, or LIMIT TO / EXCEPT to import only one of them.
 -- ... and so does case 'lower' with "MyTab"
 IMPORT FOREIGN SCHEMA "FDWCASE" LIMIT TO ("MYTAB", "MyTab") FROM SERVER sample INTO tc032_err OPTIONS (case 'lower');
-psql:test/sql/tc032.sql:100: ERROR:  DB2 tables "FDWCASE"."MYTAB" and "FDWCASE"."MyTab" would both be imported as "mytab"
+psql:test/sql/tc032.sql:84: ERROR:  DB2 tables "FDWCASE"."MYTAB" and "FDWCASE"."MyTab" would both be imported as "mytab"
 HINT:  Use the IMPORT option case 'keep' to keep the DB2 names, or LIMIT TO / EXCEPT to import only one of them.
 SELECT * FROM tc032.imported('tc032_err');
  foreign_table | options | columns 
@@ -5968,7 +5952,7 @@ SELECT * FROM tc032_limit2.t1;
 
 -- LIMIT TO with no exact match and more than one ignoring case: ambiguous
 IMPORT FOREIGN SCHEMA "FDWCASE" LIMIT TO ("myTAB") FROM SERVER sample INTO tc032_err;
-psql:test/sql/tc032.sql:114: ERROR:  remote table "myTAB" in LIMIT TO / EXCEPT is ambiguous
+psql:test/sql/tc032.sql:98: ERROR:  remote table "myTAB" in LIMIT TO / EXCEPT is ambiguous
 DETAIL:  DB2 tables in schema "FDWCASE" that differ only in case: "MYTAB", "MyTab", "mytab"
 HINT:  Write the table name in double quotes, with the exact case of the DB2 table.
 -- EXCEPT excludes exactly the named tables
@@ -5991,7 +5975,7 @@ SELECT * FROM tc032_except."MyTab";
 
 -- excluding "mytab" while importing MYTAB as mytab cannot work with case folding
 IMPORT FOREIGN SCHEMA "FDWCASE" EXCEPT (mytab, "MyTab") FROM SERVER sample INTO tc032_err;
-psql:test/sql/tc032.sql:121: ERROR:  DB2 table "FDWCASE"."MYTAB" would be imported as "mytab", the same name as the excluded DB2 table "mytab"
+psql:test/sql/tc032.sql:105: ERROR:  DB2 table "FDWCASE"."MYTAB" would be imported as "mytab", the same name as the excluded DB2 table "mytab"
 HINT:  Use the IMPORT option case 'keep' to keep the DB2 names.
 SELECT * FROM tc032.imported('tc032_err');
  foreign_table | options | columns 
@@ -6001,7 +5985,7 @@ SELECT * FROM tc032.imported('tc032_err');
 --
 DROP SCHEMA tc032_upper, tc032_lower, tc032_mixed, tc032_err, tc032_uniq, tc032_keep,
             tc032_limit1, tc032_limit2, tc032_except, tc032 CASCADE;
-psql:test/sql/tc032.sql:125: NOTICE:  drop cascades to 15 other objects
+psql:test/sql/tc032.sql:109: NOTICE:  drop cascades to 15 other objects
 DETAIL:  drop cascades to function tc032.imported(name)
 drop cascades to foreign table tc032_except."MyTab"
 drop cascades to foreign table tc032_except.t1
@@ -6030,7 +6014,7 @@ DROP SCHEMA
 -- importtype was pasted into the DB2 catalog query, so a lower case 't' found
 -- nothing (SYSCAT.TABLES.TYPE is upper case) and other values changed the query.
 --
--- Uses the DB2 schema FDWUNIQ from tc032.sql (tables ORDERS and "Items", no views).
+-- Uses the DB2 schema FDWUNIQ (tables ORDERS and "Items", no views), created by test/db2/rebuild_sample.sh.
 --
 CREATE SCHEMA tc033;
 CREATE SCHEMA
