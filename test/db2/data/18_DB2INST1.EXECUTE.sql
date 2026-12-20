@@ -1,0 +1,1 @@
+-- DB2INST1.EXECUTE: 0 row(s)

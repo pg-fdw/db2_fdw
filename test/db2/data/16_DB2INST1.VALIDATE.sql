@@ -1,0 +1,1 @@
+-- DB2INST1.VALIDATE: 0 row(s)

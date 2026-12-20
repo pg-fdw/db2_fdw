@@ -1,0 +1,3 @@
+-- FDWCASE.MyTab: 1 row(s)
+INSERT INTO "FDWCASE"."MyTab" ("ID", "SRC", "EXTRA") VALUES
+(1, 'FDWCASE.MyTab', 42);

@@ -1,0 +1,1 @@
+-- DB2INST1.AUDIT: 0 row(s)

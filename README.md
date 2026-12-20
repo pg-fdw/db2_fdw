@@ -781,6 +781,9 @@ The DB2 database must be prepared as follows:
 - The sample database 'SAMPLE' has to be created.
 - A second database 'SAMPLE1' has to exist for the testcases that work
   with two DB2 databases (foreign server `sample1` in `test/sql/tcfdw.sql`).
+- The tests also need tables and data that `db2sampl` does not create.
+  `test/db2/rebuild_sample.sh` adds them to a standard SAMPLE database;
+  see `test/db2/README.md`.
 A operating system user with password authentication hast to be created 
 and for the sake of simplification the rights DBADM granted on the SAMPLE 
 database.

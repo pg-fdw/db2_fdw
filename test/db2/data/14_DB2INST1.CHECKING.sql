@@ -1,0 +1,1 @@
+-- DB2INST1.CHECKING: 0 row(s)

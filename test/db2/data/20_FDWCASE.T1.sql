@@ -1,0 +1,3 @@
+-- FDWCASE.T1: 1 row(s)
+INSERT INTO "FDWCASE"."T1" ("ID", "SRC") VALUES
+(1, 'FDWCASE.T1');

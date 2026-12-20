@@ -1,0 +1,1 @@
+-- DB2INST1.CONTEXT: 0 row(s)

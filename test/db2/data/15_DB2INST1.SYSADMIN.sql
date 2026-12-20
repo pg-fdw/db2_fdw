@@ -1,0 +1,1 @@
+-- DB2INST1.SYSADMIN: 0 row(s)
